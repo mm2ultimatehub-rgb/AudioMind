@@ -21,10 +21,24 @@ export default function App() {
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
+  const [apiState, setApiState] = useState<'checking' | 'online' | 'offline' | 'missing'>('checking');
   const audio = useRef<HTMLAudioElement>(null);
+  const video = useRef<HTMLVideoElement>(null);
+  const media = () => video.current || audio.current;
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+
+  useEffect(() => {
+    const configured = Boolean(import.meta.env.VITE_API_URL) || ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    if (!configured) { setApiState('missing'); return; }
+    const controller = new AbortController();
+    fetch(`${API}/health`, { signal: controller.signal })
+      .then(response => { if (!response.ok) throw new Error('API unavailable'); return response.json(); })
+      .then(data => setApiState(data?.ok ? 'online' : 'offline'))
+      .catch(() => { if (!controller.signal.aborted) setApiState('offline'); });
+    return () => controller.abort();
+  }, []);
 
   const choose = (next?: File) => {
     if (!next) return;
@@ -36,6 +50,7 @@ export default function App() {
 
   const transcribe = async () => {
     if (!file || busy) return;
+    if (apiState === 'missing') { setError('Yayın ortamında API adresi tanımlanmamış. VITE_API_URL değişkenine çalışan AudioMind API adresini ekle.'); return; }
     setBusy(true); setError(''); setResult(null);
     try {
       const form = new FormData();
@@ -52,9 +67,10 @@ export default function App() {
   };
 
   const seek = (time: number) => {
-    if (!audio.current) return;
-    audio.current.currentTime = time; setCurrent(time);
-    void audio.current.play().catch(() => setPlaying(false));
+    const player = media();
+    if (!player) return;
+    player.currentTime = time; setCurrent(time);
+    void player.play().catch(() => setPlaying(false));
   };
 
   const exportFile = (kind: 'txt' | 'srt') => {
@@ -69,13 +85,13 @@ export default function App() {
   };
 
   return <main className="shell">
-    <header className="topbar"><a className="brand" href="#top" aria-label="AudioMind ana sayfa"><span className="brandmark"><AudioLines size={22} /></span><span className="brandname">audio<span>mind</span><small>SESİNİ ANLAMA DÖNÜŞTÜR</small></span></a><nav className="topnav"><a href="#ozellikler">Özellikler</a><a href="#nasil-calisir">Nasıl çalışır?</a></nav><span className="status"><i /> AI AUDIO ENGINE</span></header>
+    <header className="topbar"><a className="brand" href="#top" aria-label="AudioMind ana sayfa"><span className="brandmark"><AudioLines size={22} /></span><span className="brandname">audio<span>mind</span><small>SESİNİ ANLAMA DÖNÜŞTÜR</small></span></a><nav className="topnav"><a href="#ozellikler">Özellikler</a><a href="#nasil-calisir">Nasıl çalışır?</a></nav><span className={`status api-${apiState}`} title={apiState === 'online' ? 'API bağlantısı hazır' : apiState === 'checking' ? 'API bağlantısı kontrol ediliyor' : apiState === 'missing' ? 'VITE_API_URL tanımlanmamış' : 'API sunucusuna ulaşılamıyor'}><i /> {apiState === 'online' ? 'API ÇEVRİMİÇİ' : apiState === 'checking' ? 'BAĞLANTI KONTROLÜ' : apiState === 'missing' ? 'API ADRESİ GEREKLİ' : 'API ÇEVRİMDIŞI'}</span></header>
     <section className="hero" id="top"><div className="hero-copy"><div className="eyebrow"><Sparkles size={14} /> YENİ NESİL SES ÇALIŞMA ALANI</div><h1>Sesin içindeki<br /><em>anlamı keşfet.</em></h1><p>Konuşmaları ve şarkı vokallerini metne dönüştür. Her kelimenin zamanını gör, kaydın istediğin anına git ve çıktını kolayca dışa aktar.</p><div className="hero-actions"><a className="hero-cta" href="#calisma-alani">Hemen başla <Sparkles size={16}/></a><a className="hero-secondary" href="#nasil-calisir">Nasıl çalışır? <span>↓</span></a></div><div className="hero-proof"><span>✓ Kelime bazlı zaman damgası</span><span>✓ Geçici dosya işleme</span></div></div><div className="hero-visual" aria-hidden="true"><div className="visual-orbit orbit-one"></div><div className="visual-orbit orbit-two"></div><div className="visual-core"><AudioLines size={48}/></div><div className="visual-caption">● AUDIO INTELLIGENCE</div><div className="visual-wave">{Array.from({length:48},(_,i)=><i key={i} style={{height:(12+((i*17+13)%76))+'%',animationDelay:((i%9)*-.17)+'s'}} />)}</div><span className="floating-note note-top">♫ VOKAL TESPİTİ</span><span className="floating-note note-bottom">◷ 00:12.48 <b>zaman damgası</b></span></div></section><div className="trust-strip"><div><MessageSquareText/><span><b>Konuşma</b><small>Röportaj · Not · Ders</small></span></div><div><Music2/><span><b>Müzik</b><small>Vokal · Şarkı sözleri</small></span></div><div><Languages/><span><b>Çok dilli</b><small>Otomatik dil algılama</small></span></div><div><Clock3/><span><b>Zaman kodları</b><small>Kelime · Cümle</small></span></div></div>
     <section className="workspace" id="calisma-alani">
       <div className="sectionhead"><div><span className="kicker">01 / KAYNAK</span><h2>Kaydını ekle</h2><p className="section-subtitle">Analiz etmek istediğin ses veya video dosyasını seç.</p></div><span className="muted">MP3 · WAV · M4A · FLAC · OGG · MP4</span></div>
       {!file ? <button className="drop" type="button" onClick={() => input.current?.click()} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); choose(e.dataTransfer.files[0]); }}>
         <span className="uploadicon"><Upload /></span><strong>Dosyanı buraya bırak</strong><span>veya <u>cihazından dosya seç</u></span><small>En fazla 200 MB · Dosyan analizden sonra saklanmaz</small>
-      </button> : <div className="filecard"><span className="fileicon"><FileAudio /></span><div className="fileinfo"><strong>{file.name}</strong><small>{(file.size / 1024 / 1024).toFixed(2)} MB · Analize hazır</small></div><button className="iconbtn" type="button" onClick={() => { if (url) URL.revokeObjectURL(url); setUrl(''); setFile(null); setResult(null); setError(''); }} aria-label="Dosyayı kaldır"><X /></button></div>}
+      </button> : <div className="filecard"><span className="fileicon"><FileAudio /></span><div className="fileinfo"><strong>{file.name}</strong><small>{(file.size / 1024 / 1024).toFixed(2)} MB · Analize hazır</small></div><button className="iconbtn" type="button" onClick={() => { media()?.pause(); setPlaying(false); setUrl(''); setFile(null); setResult(null); setError(''); setCurrent(0); setDuration(0); }} aria-label="Dosyayı kaldır"><X /></button></div>}
       <input ref={input} hidden type="file" accept="audio/*,video/mp4,video/webm" onChange={e => choose(e.target.files?.[0])} />
       <div className="controls">
         <label><span><Languages size={16}/> Ses dili</span><select value={language} onChange={e => setLanguage(e.target.value)}><option value="auto">Otomatik algıla</option><option value="az">Azerbaycanca</option><option value="tr">Türkçe</option><option value="en">İngilizce</option><option value="ru">Rusça</option><option value="de">Almanca</option><option value="fr">Fransızca</option><option value="es">İspanyolca</option></select></label>
@@ -83,12 +99,12 @@ export default function App() {
         <label><span><Languages size={15}/> Çıktı</span><select value={task} onChange={e => setTask(e.target.value as 'transcribe' | 'translate')}><option value="transcribe">Orijinal dil</option><option value="translate">İngilizceye çevir</option></select></label>
         <button className="primary" disabled={!file || busy} onClick={transcribe}>{busy ? <><LoaderCircle className="spin" size={17} /> Analiz ediliyor…</> : <><Sparkles size={17} /> Sesi analiz et</>}</button>
       </div>
-      {error && <div className="error"><AlertCircle size={18} /><span>{error}<small>AudioMind API adresini ve sunucu bağlantısını kontrol et.</small></span></div>}
+      {error && <div className="error"><AlertCircle size={18} /><span>{error}<small>{apiState === 'missing' ? 'Yayına almadan önce VITE_API_URL ortam değişkenini tanımla.' : apiState === 'offline' ? 'API sunucusunun çalıştığını ve VITE_API_URL adresinin doğru olduğunu kontrol et.' : 'Dosya biçimini ve analiz ayarlarını kontrol et.'}</small></span></div>}
     </section>
     {url && <section className="player"><div className="sectionhead"><div><span className="kicker">02 / DİNLEME</span><h2>Kaydınla birlikte dinle</h2></div><span className="muted">{stamp(current)} / {stamp(duration)}</span></div>
-      <audio ref={audio} src={url} onLoadedMetadata={e => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)} onTimeUpdate={e => setCurrent(e.currentTarget.currentTime)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
-      <div className="playrow"><button className="playbtn" type="button" aria-label={playing ? 'Pause audio' : 'Play audio'} onClick={() => audio.current?.paused ? void audio.current?.play().catch(() => setError('This recording could not be played in the browser.')) : audio.current?.pause()}>{playing ? <Pause size={20} /> : <Play size={20} />}</button>
-        <div className="timeline"><input aria-label="Audio position" type="range" min="0" max={duration || 1} step="0.05" value={Math.min(current, duration || 1)} onChange={e => { if (audio.current) audio.current.currentTime = Number(e.target.value); }} /><div className="wave">{Array.from({ length: 70 }, (_, i) => <i key={i} style={{ height: `${14 + (i * 29 % 31)}%`, opacity: i / 70 < current / (duration || 1) ? 1 : 0.42 }} />)}</div></div>
+      {/\.(mp4|webm)$/i.test(file?.name || '') ? <video className="video-preview" ref={video} src={url} onLoadedMetadata={e => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)} onTimeUpdate={e => setCurrent(e.currentTarget.currentTime)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} /> : <audio ref={audio} src={url} onLoadedMetadata={e => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)} onTimeUpdate={e => setCurrent(e.currentTarget.currentTime)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />}
+      <div className="playrow"><button className="playbtn" type="button" aria-label={playing ? 'Pause audio' : 'Play audio'} onClick={() => media()?.paused ? void media()?.play().catch(() => setError('Bu kayıt tarayıcıda oynatılamadı.')) : media()?.pause()}>{playing ? <Pause size={20} /> : <Play size={20} />}</button>
+        <div className="timeline"><input aria-label="Audio position" type="range" min="0" max={duration || 1} step="0.05" value={Math.min(current, duration || 1)} onChange={e => { const player = media(); if (player) player.currentTime = Number(e.target.value); }} /><div className="wave">{Array.from({ length: 70 }, (_, i) => <i key={i} style={{ height: `${14 + (i * 29 % 31)}%`, opacity: i / 70 < current / (duration || 1) ? 1 : 0.42 }} />)}</div></div>
       </div></section>}
     {result && <section className="transcript"><div className="sectionhead"><div><span className="kicker">03 / TRANSKRİPSİYON</span><h2>Sesin metin hâli</h2></div><div className="export"><button onClick={() => exportFile('txt')}><Download size={15} /> TXT indir</button><button onClick={() => exportFile('srt')}><Download size={15} /> SRT indir</button></div></div>
       <div className="summary"><span><CheckCircle2 size={16} /> Analiz tamamlandı</span><span><Clock3 size={16} /> {stamp(result.duration)}</span><span><Languages size={16} /> {result.language.toUpperCase()} · {(result.language_probability * 100).toFixed(0)}%</span></div>
