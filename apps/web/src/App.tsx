@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Upload, Play, Pause, Download, FileAudio, Languages, Sparkles, Clock3, AlertCircle, CheckCircle2, LoaderCircle, X, Music2, MessageSquareText } from 'lucide-react';
+import { AudioLines, Upload, Play, Pause, Download, FileAudio, Languages, Sparkles, Clock3, AlertCircle, CheckCircle2, LoaderCircle, X, Music2, MessageSquareText, ShieldCheck } from 'lucide-react';
 
 type Word = { text: string; start: number; end: number; probability: number };
 type Segment = { id: number; start: number; end: number; text: string; words: Word[] };
