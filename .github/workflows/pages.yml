@@ -3,9 +3,6 @@ name: Publish AudioMind web to GitHub Pages
 on:
   push:
     branches: [main]
-    paths:
-      - 'apps/web/**'
-      - '.github/workflows/pages.yml'
   workflow_dispatch:
 
 permissions:
@@ -27,16 +24,24 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
         with:
           enablement: true
       - name: Install dependencies
         working-directory: apps/web
-        run: npm install
+        run: npm ci
       - name: Build website
         working-directory: apps/web
         run: npm run build
+      - name: Verify deployable website
+        run: |
+          test -s apps/web/dist/index.html
+          grep -q "AudioMind" apps/web/dist/index.html
+          test -d apps/web/dist/assets
+          echo "Verified AudioMind entry page and compiled assets."
       - name: Add nojekyll marker
         run: touch apps/web/dist/.nojekyll
       - name: Upload Pages artifact
