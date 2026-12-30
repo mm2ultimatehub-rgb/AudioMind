@@ -2,21 +2,33 @@
   "expo": {
     "name": "AudioMind",
     "slug": "audiomind",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "scheme": "audiomind",
     "splash": {
       "backgroundColor": "#0b1214"
     },
+    "plugins": [
+      [
+        "expo-audio",
+        {
+          "recordAudioAndroid": false,
+          "microphonePermission": false,
+          "enableBackgroundPlayback": true
+        }
+      ]
+    ],
     "android": {
       "package": "ai.audiomind.app",
+      "versionCode": 3,
       "permissions": [
         "android.permission.INTERNET"
       ]
     },
     "ios": {
-      "bundleIdentifier": "ai.audiomind.app"
+      "bundleIdentifier": "ai.audiomind.app",
+      "buildNumber": "3"
     }
   }
 }
