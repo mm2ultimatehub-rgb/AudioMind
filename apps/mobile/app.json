@@ -6,9 +6,6 @@
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "scheme": "audiomind",
-    "splash": {
-      "backgroundColor": "#0b1214"
-    },
     "plugins": [
       [
         "expo-audio",
@@ -16,6 +13,12 @@
           "recordAudioAndroid": false,
           "microphonePermission": false,
           "enableBackgroundPlayback": true
+        }
+      ],
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#0b1214"
         }
       ]
     ],
