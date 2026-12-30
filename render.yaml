@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: audiomind-api
+    runtime: docker
+    plan: starter
+    dockerfilePath: ./services/api/Dockerfile
+    dockerContext: ./services/api
+    healthCheckPath: /health
+    envVars:
+      - key: WHISPER_MODEL
+        value: small
+      - key: WHISPER_COMPUTE_TYPE
+        value: int8
+      - key: MAX_UPLOAD_MB
+        value: "200"
+      - key: CORS_ORIGINS
+        value: "*"
