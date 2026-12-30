@@ -1,0 +1,22 @@
+{
+  "expo": {
+    "name": "AudioMind",
+    "slug": "audiomind",
+    "version": "0.2.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "scheme": "audiomind",
+    "splash": {
+      "backgroundColor": "#0b1214"
+    },
+    "android": {
+      "package": "ai.audiomind.app",
+      "permissions": [
+        "android.permission.INTERNET"
+      ]
+    },
+    "ios": {
+      "bundleIdentifier": "ai.audiomind.app"
+    }
+  }
+}
