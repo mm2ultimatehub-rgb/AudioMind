@@ -24,15 +24,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: apps/web/package-lock.json
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
         with:
           enablement: true
       - name: Install dependencies
         working-directory: apps/web
-        run: npm ci
+        run: npm install
       - name: Build website
         working-directory: apps/web
         run: npm run build
