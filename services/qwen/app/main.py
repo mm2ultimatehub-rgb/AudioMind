@@ -36,6 +36,11 @@ LANGUAGE_NAMES = {
 }
 LANGUAGE_CODES_BY_NAME = {value.casefold(): key for key, value in LANGUAGE_NAMES.items()}
 ALIGNER_CODES = {"zh", "en", "yue", "fr", "de", "it", "ja", "ko", "pt", "ru", "es"}
+LANGUAGE_ALIASES = {
+    "chinese (mandarin)": "zh",
+    "cantonese (hong kong accent)": "yue",
+    "cantonese (guangdong accent)": "yue",
+}
 ALLOWED_EXTENSIONS = {
     ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus",
     ".mp4", ".webm", ".mpeg", ".mpga", ".3gp", ".wma",
@@ -43,6 +48,7 @@ ALLOWED_EXTENSIONS = {
 
 app = FastAPI(title=APP_NAME, version=APP_VERSION)
 _model_lock = threading.Lock()
+_inference_lock = threading.Lock()
 _asr_model: Any = None
 _aligner_model: Any = None
 
@@ -53,7 +59,7 @@ def language_code(value: Any) -> str | None:
     normalized = str(value).strip().casefold()
     if normalized in LANGUAGE_NAMES:
         return normalized
-    return LANGUAGE_CODES_BY_NAME.get(normalized)
+    return LANGUAGE_CODES_BY_NAME.get(normalized) or LANGUAGE_ALIASES.get(normalized)
 
 
 def load_models() -> tuple[Any, Any]:
@@ -151,7 +157,8 @@ def group_timestamps(items: list[dict[str, Any]], language: str | None, first_id
 
     output: list[dict[str, Any]] = []
     for index, group in enumerate(grouped):
-        text = " ".join(item["text"] for item in group).strip()
+        joiner = "" if language in {"zh", "ja", "yue"} else " "
+        text = joiner.join(item["text"] for item in group).strip()
         output.append({
             "id": first_id + index,
             "start": group[0]["start"],
@@ -249,9 +256,15 @@ def transcribe_audio(audio: np.ndarray, sample_rate: int, language: str | None) 
         }
         for code, count in sorted(language_counts.items(), key=lambda item: item[1], reverse=True)
     ]
-    codes = list(language_counts)
+    codes = sorted(language_counts, key=language_counts.get, reverse=True)
     manual = language is not None
-    mixed = len(codes) > 1 and not manual
+    total_language_windows = sum(language_counts.values())
+    secondary_is_real = (
+        len(codes) > 1
+        and language_counts[codes[1]] >= 2
+        and language_counts[codes[1]] / max(total_language_windows, 1) >= 0.15
+    )
+    mixed = secondary_is_real and not manual
     if mixed:
         final_language, language_mode = "mixed", "mixed"
     elif manual:
@@ -340,7 +353,8 @@ def transcribe(
         qwen_language = None if requested in {"", "auto"} else LANGUAGE_NAMES.get(requested)
         if requested not in {"", "auto"} and qwen_language is None:
             raise HTTPException(status_code=422, detail=f"Qwen3-ASR does not support language code '{requested}'. Use automatic detection or select one of the 30 supported languages.")
-        result = transcribe_audio(audio, sample_rate, qwen_language)
+        with _inference_lock:
+            result = transcribe_audio(audio, sample_rate, qwen_language)
         result["mode"] = mode
         result["filename"] = Path(file.filename or "audio").name
         return result
