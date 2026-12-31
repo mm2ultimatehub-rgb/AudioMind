@@ -170,3 +170,27 @@ def classify_segment_language(
     if audio_guess:
         return audio_guess["code"], float(audio_guess["probability"]), "segment_audio"
     return None, 0.0, None
+
+
+def build_transcription_clip_timestamps(
+    duration_seconds: float,
+    max_clip_seconds: float = 30.0,
+) -> list[dict[str, float]]:
+    """Split a full recording into contiguous, balanced clips no longer than 30s.
+
+    Balanced sizing avoids a tiny final clip that could produce unreliable
+    language detection. Timestamps are seconds, as expected by Faster-Whisper.
+    """
+    duration = max(0.0, float(duration_seconds))
+    maximum = max(1.0, float(max_clip_seconds))
+    if duration <= 0:
+        return []
+
+    clip_count = max(1, int(math.ceil(duration / maximum)))
+    clip_size = duration / clip_count
+    clips: list[dict[str, float]] = []
+    for index in range(clip_count):
+        start = index * clip_size
+        end = duration if index == clip_count - 1 else (index + 1) * clip_size
+        clips.append({"start": round(start, 3), "end": round(end, 3)})
+    return clips
