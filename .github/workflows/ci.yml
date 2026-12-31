@@ -59,3 +59,5 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m compileall -q services/qwen/app
+      - run: pip install pytest fastapi python-multipart "numpy<2" soundfile
+      - run: PYTHONPATH=services/qwen pytest -q services/qwen/tests
