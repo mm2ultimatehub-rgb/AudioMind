@@ -8,7 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     QWEN_ALIGNER_MODEL=Qwen/Qwen3-ForcedAligner-0.6B
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3 python3-pip ffmpeg libsndfile1 libgomp1 \
+    python3 python3-pip ffmpeg sox libsox-fmt-all libsndfile1 libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
 RUN python3 -m pip install --no-cache-dir --upgrade pip setuptools wheel \
