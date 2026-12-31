@@ -194,3 +194,47 @@ def build_transcription_clip_timestamps(
         end = duration if index == clip_count - 1 else (index + 1) * clip_size
         clips.append({"start": round(start, 3), "end": round(end, 3)})
     return clips
+
+
+
+def normalize_word_timestamps(
+    words: Any,
+    duration: float,
+) -> list[dict[str, Any]]:
+    """Keep valid model word timings inside the recording and in chronological order.
+
+    Missing timestamps are deliberately not fabricated from line duration: a
+    segment without word alignment stays segment-only instead of looking precise.
+    """
+    total_duration = max(0.0, float(duration))
+    normalized: list[dict[str, Any]] = []
+    previous_start = 0.0
+
+    for word in words or []:
+        text = str(getattr(word, "word", "") or "").strip()
+        if not text:
+            continue
+        try:
+            start = float(getattr(word, "start"))
+            end = float(getattr(word, "end"))
+            probability = float(getattr(word, "probability", 0.0) or 0.0)
+        except (TypeError, ValueError, AttributeError):
+            continue
+        if not math.isfinite(start) or not math.isfinite(end):
+            continue
+
+        start = min(total_duration, max(0.0, start))
+        end = min(total_duration, max(start, end))
+        start = max(previous_start, start)
+        if end <= start:
+            continue
+
+        normalized.append({
+            "text": text,
+            "start": round(start, 3),
+            "end": round(end, 3),
+            "probability": round(min(1.0, max(0.0, probability)), 4),
+        })
+        previous_start = start
+
+    return normalized
