@@ -70,7 +70,7 @@ npx eas-cli@latest build --platform android --profile preview
 - API health: https://audiomind-api-70a1.onrender.com/health
 - API docs: https://audiomind-api-70a1.onrender.com/docs
 
-The hosted API uses the Render Free plan and the Whisper `base` model to stay within its memory allowance. Free web services can spin down after 15 minutes without traffic and may take about a minute to wake; the first transcription can also take longer while the model initializes.
+The hosted API currently uses the Render Free plan and a small Whisper fallback model to stay within its memory allowance. Free web services can spin down after 15 minutes without traffic and may take about a minute to wake; the first transcription can also take longer while the model initializes.
 
 ## Accuracy and privacy
 Whisper transcribes audible speech and singing; it is not a guaranteed lyric detector and does not identify songs by title or artist. Instrumental audio has no lyrics to recover. Word timestamps are estimates and may drift with music, backing vocals, overlapping speakers, noise, or low-quality recordings.
@@ -79,3 +79,12 @@ Uploads are written to a temporary file and deleted after each request; transcri
 
 ## Hybrid status
 The initial mobile/web MVP uses on-device playback and file handling with remote Whisper inference. A true offline local Whisper model (WASM on web / native local model on Android) is planned as a separate engine integration; it is not yet included in this release.
+
+
+## High-accuracy music engine (Qwen3-ASR)
+
+AudioMind now contains a separate GPU worker in `services/qwen` built around Qwen3-ASR-1.7B and Qwen3-ForcedAligner-0.6B. Qwen3-ASR supports singing voice and songs with background music across 30 languages; the forced aligner returns word/character timestamps for 11 languages. The worker analyzes short independent song windows so mixed-language verses can receive separate language decisions.
+
+The existing Render API stays lightweight. To activate the new engine, deploy the Docker worker from `services/qwen` on an NVIDIA GPU with 24 GB VRAM, then set `QWEN_ASR_URL` and `QWEN_ASR_API_KEY` on the Render API service. Set the matching `QWEN_API_TOKEN` on the GPU worker. Never put these secrets in the web app or source control. The worker is not automatically provisioned and will incur provider charges while running; see `services/qwen/README.md` before creating a GPU resource.
+
+Automatic language detection and supported manual Qwen languages use the GPU model. Translation requests and manual language selections outside Qwen's supported list continue to use the Whisper fallback. Qwen errors are returned clearly rather than silently presenting a low-resource fallback as a high-quality result.
