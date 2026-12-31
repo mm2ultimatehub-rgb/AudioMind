@@ -53,3 +53,13 @@ def test_rejects_empty_audio_before_model_load():
     )
     assert response.status_code == 400
     assert "empty" in response.json()["detail"].lower()
+
+
+
+def test_languages_endpoint_exposes_full_whisper_language_catalog():
+    response = client.get("/api/languages")
+    assert response.status_code == 200
+    payload = response.json()
+    codes = {item["code"] for item in payload}
+    assert len(codes) >= 90
+    assert {"en", "tr", "az", "ru", "ko", "zh", "yue"}.issubset(codes)
