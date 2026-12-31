@@ -14,11 +14,14 @@ export default function App() {
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
   const [analysisStage, setAnalysisStage] = useState('');
+  const [analysisProgress, setAnalysisProgress] = useState(0);
+  const [analysisMessage, setAnalysisMessage] = useState('');
   const [uploadProgress, setUploadProgress] = useState(0);
+  const jobIdRef = useRef<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const requestRef = useRef<XMLHttpRequest | null>(null);
   const [error, setError] = useState('');
-  const [language, setLanguage] = useState('auto');
+  const [language, setLanguage] = useState('tr');
   const [task, setTask] = useState<'transcribe' | 'translate'>('transcribe');
   const [mode, setMode] = useState<'speech' | 'music'>('speech');
   const [showWords, setShowWords] = useState(true);
@@ -31,7 +34,7 @@ export default function App() {
   const video = useRef<HTMLVideoElement>(null);
   const media = () => video.current || audio.current;
   const input = useRef<HTMLInputElement>(null);
-  const activeSegmentIndex = result ? Math.max(0, result.segments.findIndex((segment, index) => current >= segment.start && (current <= segment.end || index === result.segments.length - 1))) : 0;
+  const activeSegmentIndex = result ? Math.min(Math.max(0, result.segments.findIndex(segment => current <= segment.end)), result.segments.length - 1) : 0;
   const activeSegment = result?.segments[activeSegmentIndex];
   const previousSegment = result?.segments[activeSegmentIndex - 1];
   const nextSegment = result?.segments[activeSegmentIndex + 1];
@@ -65,43 +68,72 @@ export default function App() {
 
   const transcribe = async () => {
     if (!file || busy) return;
-    if (apiState === 'missing') { setError('Yayın ortamında API adresi tanımlanmamış. VITE_API_URL değişkenine çalışan AudioMind API adresini ekle.'); return; }
-    setBusy(true); setError(''); setResult(null); setElapsed(0); setUploadProgress(0); setAnalysisStage('Bağlantı kuruluyor…');
+    if (apiState === 'missing') { setError('Yayında API adresi tanımlanmamış. VITE_API_URL ayarını kontrol et.'); return; }
+    setBusy(true); setError(''); setResult(null); setElapsed(0); setUploadProgress(0); setAnalysisProgress(0);
+    setAnalysisStage('upload'); setAnalysisMessage('Dosya güvenli şekilde API sunucusuna yükleniyor.');
     try {
       const form = new FormData();
       form.append('file', file); form.append('language', language); form.append('task', task); form.append('mode', mode);
-      const data = await new Promise<Result>((resolve, reject) => {
+      const started = await new Promise<{job_id:string}>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         requestRef.current = xhr;
-        xhr.open('POST', `${API}/api/transcribe`);
+        xhr.open('POST', `${API}/api/transcribe/start`);
         xhr.timeout = 8 * 60 * 1000;
         xhr.upload.onprogress = event => {
-          if (event.lengthComputable) {
-            const percent = Math.round(event.loaded / event.total * 100);
-            setUploadProgress(percent);
-            setAnalysisStage(percent >= 100 ? 'Dosya sunucuya ulaştı. Yapay zekâ modeli hazırlanıyor…' : `Dosya yükleniyor: %${percent}`);
-          }
+          if (event.lengthComputable) setUploadProgress(Math.round(event.loaded / event.total * 100));
         };
         xhr.onload = () => {
           requestRef.current = null;
           let body: any = {};
           try { body = xhr.responseText ? JSON.parse(xhr.responseText) : {}; } catch { /* handled below */ }
           if (xhr.status < 200 || xhr.status >= 300) return reject(new Error(body.detail || `Sunucu HTTP ${xhr.status} hatası döndürdü.`));
-          if (!Array.isArray(body.segments)) return reject(new Error('Sunucu yanıtı geldi ancak transkripsiyon verisi eksik.'));
-          resolve(body as Result);
+          if (!body.job_id) return reject(new Error('Sunucu analiz kimliği döndürmedi.'));
+          resolve(body as {job_id:string});
         };
-        xhr.onerror = () => reject(new Error('Sunucuya bağlanılamadı. İnternet, CORS veya API adresi sorunlu olabilir.'));
-        xhr.ontimeout = () => reject(new Error('Analiz 8 dakika içinde tamamlanmadı. Sunucu veya model yanıt vermiyor; yeniden deneyebilirsin.'));
-        xhr.onabort = () => reject(new Error('Analiz iptal edildi.'));
-        xhr.onreadystatechange = () => {
-          if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED) setAnalysisStage('Dosya yüklendi. Sunucu sesi çözümlüyor…');
-        };
+        xhr.onerror = () => reject(new Error('Dosya yüklenirken API sunucusuna bağlantı kesildi. API adresini ve CORS ayarlarını kontrol et.'));
+        xhr.ontimeout = () => reject(new Error('Dosya yükleme zaman aşımına uğradı. Daha küçük bir dosyayla tekrar dene.'));
+        xhr.onabort = () => reject(new Error('Dosya yükleme iptal edildi.'));
         xhr.send(form);
       });
-      setAnalysisStage('Sonuç hazırlanıyor…');
-      setResult(data);
-    } catch (err) { setError(err instanceof Error ? err.message : 'Analiz sırasında bilinmeyen bir hata oluştu.'); }
-    finally { requestRef.current = null; setBusy(false); setAnalysisStage(''); }
+      jobIdRef.current = started.job_id;
+      setAnalysisStage('queued');
+      setAnalysisMessage('Dosya sunucuya ulaştı; analiz sırasına alındı.');
+      const startedAt = Date.now();
+      while (true) {
+        if (Date.now() - startedAt > 8 * 60 * 1000) throw new Error('Analiz 8 dakikada tamamlanmadı. Sunucu yanıt vermeyi bıraktı; tekrar deneyebilirsin.');
+        const response = await fetch(`${API}/api/jobs/${started.job_id}`, { cache: 'no-store' });
+        let job: any = {};
+        try { job = await response.json(); } catch { /* handled below */ }
+        if (!response.ok) throw new Error(job.detail || `Analiz durumu alınamadı (HTTP ${response.status}).`);
+        setAnalysisStage(job.stage || 'processing');
+        setAnalysisProgress(Number(job.progress || 0));
+        setAnalysisMessage(job.message || 'Sunucu analiz yapıyor; durum güncelleniyor.');
+        if (job.status === 'completed' && job.result) {
+          setAnalysisProgress(100);
+          setAnalysisMessage('Analiz tamamlandı. Sözler hazır.');
+          setResult(job.result as Result);
+          if (job.result.language_probability < 0.65 && language === 'auto') {
+            setError('Dil algılama güveni düşük. Türkçe şarkıysa Ses dili alanından Türkçe seçip yeniden analiz et; otomatik algılama vokallerde yanılabilir.');
+          }
+          break;
+        }
+        if (job.status === 'failed') throw new Error(job.error || job.message || 'Sunucu analizi tamamlayamadı.');
+        if (job.status === 'cancelled') throw new Error('Analiz iptal edildi.');
+        await new Promise(resolve => window.setTimeout(resolve, 1600));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Analiz sırasında bilinmeyen bir hata oluştu.');
+    } finally {
+      requestRef.current = null; jobIdRef.current = null; setBusy(false);
+    }
+  };
+
+  const cancelAnalysis = async () => {
+    requestRef.current?.abort();
+    const jobId = jobIdRef.current;
+    if (jobId) {
+      try { await fetch(`${API}/api/jobs/${jobId}/cancel`, { method: 'POST' }); } catch { /* the UI still exits */ }
+    }
   };
 
   const seek = (time: number) => {
@@ -132,23 +164,27 @@ export default function App() {
       </button> : <div className="filecard"><span className="fileicon"><FileAudio /></span><div className="fileinfo"><strong>{file.name}</strong><small>{(file.size / 1024 / 1024).toFixed(2)} MB · Analize hazır</small></div><button className="iconbtn" type="button" onClick={() => { media()?.pause(); setPlaying(false); setUrl(''); setFile(null); setResult(null); setError(''); setCurrent(0); setDuration(0); }} aria-label="Dosyayı kaldır"><X /></button></div>}
       <input ref={input} hidden type="file" accept="audio/*,video/mp4,video/webm" onChange={e => choose(e.target.files?.[0])} />
       <div className="controls">
-        <label><span><Languages size={16}/> Ses dili</span><select value={language} onChange={e => setLanguage(e.target.value)}><option value="auto">Otomatik algıla</option><option value="az">Azerbaycanca</option><option value="tr">Türkçe</option><option value="en">İngilizce</option><option value="ru">Rusça</option><option value="de">Almanca</option><option value="fr">Fransızca</option><option value="es">İspanyolca</option></select></label>
+        <label><span><Languages size={16}/> Ses dili</span><select value={language} onChange={e => setLanguage(e.target.value)}><option value="tr">Türkçe · önerilen</option><option value="auto">Otomatik algıla</option><option value="az">Azerbaycanca</option><option value="en">İngilizce</option><option value="ru">Rusça</option><option value="de">Almanca</option><option value="fr">Fransızca</option><option value="es">İspanyolca</option></select>{mode === "music" && <small className="control-hint">Türkçe şarkılarda yanlış dil algısını azaltmak için Türkçe seçili kalsın.</small>}</label>
         <label><span>{mode === 'music' ? <Music2 size={15}/> : <MessageSquareText size={15}/>} İçerik türü</span><select value={mode} onChange={e => setMode(e.target.value as 'speech' | 'music')}><option value="speech">Konuşma / Röportaj</option><option value="music">Müzik / Vokal</option></select></label>
         <label><span><Languages size={15}/> Çıktı</span><select value={task} onChange={e => setTask(e.target.value as 'transcribe' | 'translate')}><option value="transcribe">Orijinal dil</option><option value="translate">İngilizceye çevir</option></select></label>
         <button className="primary" disabled={!file || busy} onClick={transcribe}>{busy ? <><LoaderCircle className="spin" size={17} /> Analiz ediliyor…</> : <><Sparkles size={17} /> Sesi analiz et</>}</button>
       </div>
-      {busy && <div role="status" aria-live="polite" style={{marginTop:18,padding:'16px 18px',border:'1px solid #365354',borderRadius:16,background:'#0a191a'}}>
-        <div style={{display:'flex',justifyContent:'space-between',gap:12,alignItems:'center',fontWeight:600}}>
-          <span style={{display:'flex',alignItems:'center',gap:9}}><LoaderCircle className="spin" size={18}/>{analysisStage || 'Analiz sürüyor…'}</span>
-          <span style={{fontVariantNumeric:'tabular-nums',whiteSpace:'nowrap'}}>{Math.floor(elapsed/60)}:{String(elapsed%60).padStart(2,'0')}</span>
+      {busy && <div className="analysis-console" role="status" aria-live="polite">
+        <div className="analysis-console-head">
+          <div className="analysis-state-icon"><LoaderCircle className="spin" size={20}/></div>
+          <div className="analysis-state-copy"><span className="kicker">AUDIOMIND ENGINE / LIVE STATUS</span><strong>{analysisStage === 'upload' ? 'Dosya yükleniyor' : analysisStage === 'queued' ? 'Analiz sıraya alındı' : analysisStage === 'model' ? 'Yapay zekâ hazırlanıyor' : analysisStage === 'decode' ? 'Ses dosyası çözümleniyor' : analysisStage === 'transcribe' ? 'Vokal ve sözler analiz ediliyor' : analysisStage === 'finalize' ? 'Sonuç düzenleniyor' : 'Analiz devam ediyor'}</strong></div>
+          <time>{Math.floor(elapsed/60)}:{String(elapsed%60).padStart(2,'0')}</time>
         </div>
-        <div style={{height:6,background:'#1b3031',borderRadius:8,overflow:'hidden',marginTop:13}}>
-          <div style={{height:'100%',width:`${uploadProgress}%`,background:'#91e5dc',transition:'width .2s'}}/>
+        <div className="analysis-progress-track"><i style={{width:Math.max(analysisProgress,uploadProgress < 100 ? uploadProgress * .12 : 12) + '%'}}/></div>
+        <div className="analysis-progress-meta"><b>{analysisProgress}%</b><span>{uploadProgress}% dosya yüklendi</span></div>
+        <p className="analysis-live-message">{analysisMessage || 'Sunucudan durum bilgisi bekleniyor…'}</p>
+        <div className="analysis-steps">
+          <span className={analysisStage === 'upload' ? 'active' : uploadProgress >= 100 ? 'done' : ''}><i/>Yükleme</span>
+          <span className={['model','decode'].includes(analysisStage) ? 'active' : ['transcribe','finalize','completed'].includes(analysisStage) ? 'done' : ''}><i/>Hazırlık</span>
+          <span className={analysisStage === 'transcribe' ? 'active' : ['finalize','completed'].includes(analysisStage) ? 'done' : ''}><i/>Transkripsiyon</span>
+          <span className={['finalize','completed'].includes(analysisStage) ? 'active' : ''}><i/>Sonuç</span>
         </div>
-        <p style={{margin:'10px 0 0',fontSize:13,color:'#9bb2b0',lineHeight:1.5}}>
-          {uploadProgress < 100 ? 'Dosya aktarılıyor. Yükleme bitince sunucu yapay zekâ ile sesi işleyecek.' : elapsed < 30 ? 'İlk bağlantı kuruluyor; ücretsiz sunucu uyanıyor olabilir.' : elapsed < 90 ? 'Ses çözümleniyor. Model ilk kez yükleniyorsa biraz sürebilir.' : elapsed < 240 ? 'İşlem devam ediyor. Bu aşamada dosya yeniden gönderilmiyor.' : 'Bu süre uzadı. Sunucuda takılma olabilir; 8 dakikada yanıt gelmezse hata göstereceğiz.'}
-        </p>
-        <button type="button" onClick={() => requestRef.current?.abort()} style={{marginTop:12,border:'1px solid #456263',borderRadius:10,padding:'8px 13px',background:'transparent',color:'#d9eeee'}}>Analizi iptal et</button>
+        <button className="analysis-cancel" type="button" onClick={cancelAnalysis}>Analizi iptal et</button>
       </div>}
       {error && <div className="error"><AlertCircle size={18} /><span>{error}<small>{apiState === 'missing' ? 'Yayına almadan önce VITE_API_URL ortam değişkenini tanımla.' : apiState === 'offline' ? 'API sunucusunun çalıştığını ve VITE_API_URL adresinin doğru olduğunu kontrol et.' : 'Dosya biçimini ve analiz ayarlarını kontrol et.'}</small></span></div>}
     </section>
@@ -158,7 +194,7 @@ export default function App() {
         <div className="timeline"><input aria-label="Audio position" type="range" min="0" max={duration || 1} step="0.05" value={Math.min(current, duration || 1)} onChange={e => { const player = media(); if (player) player.currentTime = Number(e.target.value); }} /><div className="wave">{Array.from({ length: 70 }, (_, i) => <i key={i} style={{ height: `${14 + (i * 29 % 31)}%`, opacity: i / 70 < current / (duration || 1) ? 1 : 0.42 }} />)}</div></div>
       </div></section>}
     {result && <section className="transcript"><div className="sectionhead"><div><span className="kicker">03 / TRANSKRİPSİYON</span><h2>Sesin metin hâli</h2></div><div className="export"><button onClick={() => exportFile('txt')}><Download size={15} /> TXT indir</button><button onClick={() => exportFile('srt')}><Download size={15} /> SRT indir</button></div></div>
-      <div className="summary"><span><CheckCircle2 size={16} /> Analiz tamamlandı</span><span><Clock3 size={16} /> {stamp(result.duration)}</span><span><Languages size={16} /> {result.language.toUpperCase()} · {(result.language_probability * 100).toFixed(0)}%</span></div>
+      <div className="summary"><span><CheckCircle2 size={16} /> Analiz tamamlandı</span><span><Clock3 size={16} /> {stamp(result.duration)}</span><span><Languages size={16} /> Algılanan dil: {result.language.toUpperCase()} · {(result.language_probability * 100).toFixed(0)}%</span><span><Sparkles size={16}/> {result.model} model</span></div>{result.language_probability < 0.65 && <div className="language-warning"><AlertCircle size={17}/><span>Dil algılama güveni düşük. Sözler hatalı olabilir. Ses dili alanından doğru dili seçerek yeniden analiz et.</span></div>}
       {result.segments.length === 0 ? <div className="empty"><AudioLines size={23}/><b>Belirgin bir konuşma veya vokal bulunamadı.</b><span>Enstrümantal kayıtlarda çözümlenecek söz bulunmayabilir.</span></div> : <>
         <div className="lyrics-toolbar"><div><span className="lyrics-label">LYRICS EXPERIENCE</span><strong>Şarkını görselleştir</strong></div><div className="lyrics-tabs"><button className={lyricsView === 'motion' ? 'selected' : ''} onClick={() => setLyricsView('motion')}><Sparkles size={14}/> Motion</button><button className={lyricsView === 'transcript' ? 'selected' : ''} onClick={() => setLyricsView('transcript')}>Transkript</button></div></div>
         {lyricsView === 'motion' && <div className="motion-stage" onClick={() => seek(activeSegment?.start ?? 0)}>
