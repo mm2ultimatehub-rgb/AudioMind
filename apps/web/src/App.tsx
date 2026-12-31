@@ -8,6 +8,12 @@ const API = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\
 const stamp = (n: number) => { const v = Math.max(0, Number.isFinite(n) ? n : 0), s = Math.floor(v); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}.${Math.floor((v % 1) * 10)}`; };
 const languageName = (code: string) => ({ tr: 'Türkçe', az: 'Azerbaycanca', en: 'İngilizce', ru: 'Rusça', de: 'Almanca', fr: 'Fransızca', es: 'İspanyolca', it: 'İtalyanca', pt: 'Portekizce', ar: 'Arapça', fa: 'Farsça', uk: 'Ukraynaca', zh: 'Çince', ja: 'Japonca', ko: 'Korece', hi: 'Hintçe', nl: 'Felemenkçe', pl: 'Lehçe', sv: 'İsveççe', el: 'Yunanca', id: 'Endonezce', vi: 'Vietnamca', th: 'Tayca', he: 'İbranice', ur: 'Urduca', ro: 'Romence', cs: 'Çekçe', da: 'Danca', no: 'Norveççe', fi: 'Fince', hu: 'Macarca', bg: 'Bulgarca', hr: 'Hırvatça', sr: 'Sırpça', sk: 'Slovakça', sl: 'Slovence', et: 'Estonca', lv: 'Letonca', lt: 'Litvanca', ms: 'Malayca', bn: 'Bengalce', ta: 'Tamilce', te: 'Teluguca', sw: 'Svahili' } as Record<string, string>)[code] || code.toUpperCase();
 const srtTime = (n: number) => { const ms = Math.round(n * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), s = Math.floor(ms % 60000 / 1000), x = ms % 1000; return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(x).padStart(3, '0')}`; };
+const FALLBACK_LANGUAGES = [
+  'tr','az','en','ru','de','fr','es','it','pt','ar','fa','uk','hi','ur','zh','ja','ko',
+  'id','vi','th','he','nl','pl','sv','no','da','fi','ro','cs','el','hu','bg','hr','sr',
+  'sk','sl','et','lv','lt','ms','bn','ta','te','sw','af','am','as','hy','ka','km','lo',
+  'my','ne','pa','gu','kn','ml','si','bo','mn','ps','sq','uz','yi','yo','yue'
+].map(code => ({ code, name: code.toUpperCase() }));
 
 export default function App() {
   const [file, setFile] = useState<File | null>(null);
@@ -43,6 +49,7 @@ export default function App() {
   const previousSegment = result?.segments[activeSegmentIndex - 1];
   const nextSegment = result?.segments[activeSegmentIndex + 1];
   const activeWordIndex = activeSegment?.words?.findIndex(word => current >= word.start && current <= word.end) ?? -1;
+  const languageOptions = supportedLanguages.length ? supportedLanguages : FALLBACK_LANGUAGES;
 
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
 
@@ -209,7 +216,7 @@ export default function App() {
       </button> : <div className="filecard"><span className="fileicon"><FileAudio /></span><div className="fileinfo"><strong>{file.name}</strong><small>{(file.size / 1024 / 1024).toFixed(2)} MB · Analize hazır</small></div><button className="iconbtn" type="button" onClick={() => { media()?.pause(); setPlaying(false); setUrl(''); setFile(null); setResult(null); setError(''); setCurrent(0); setDuration(0); }} aria-label="Dosyayı kaldır"><X /></button></div>}
       <input ref={input} hidden type="file" accept="audio/*,video/mp4,video/webm" onChange={e => choose(e.target.files?.[0])} />
       <div className="controls">
-        <label><span><Languages size={16}/> Ses dili</span><select value={language} onChange={e => setLanguage(e.target.value)}><option value="auto">Otomatik · tüm desteklenen diller</option>{supportedLanguages.map(item => <option key={item.code} value={item.code}>{languageName(item.code) === item.code ? item.name : languageName(item.code)}</option>)}</select><small className="control-hint">{language === "auto" ? "Şarkı boyunca farklı bölümleri tarar; emin olmadığı satırlara rastgele dil atamaz." : "Seçtiğin dil zorla uygulanır; emin değilsen Otomatik seç."}</small></label>
+        <label><span><Languages size={16}/> Ses dili</span><select value={language} onChange={e => setLanguage(e.target.value)}><option value="auto">Otomatik · tüm desteklenen diller</option>{languageOptions.map(item => <option key={item.code} value={item.code}>{languageName(item.code) === item.code ? item.name : languageName(item.code)}</option>)}</select><small className="control-hint">{language === "auto" ? "Şarkı boyunca farklı bölümleri tarar; emin olmadığı satırlara rastgele dil atamaz." : "Seçtiğin dil zorla uygulanır; emin değilsen Otomatik seç."}</small></label>
         <label><span>{mode === 'music' ? <Music2 size={15}/> : <MessageSquareText size={15}/>} İçerik türü</span><select value={mode} onChange={e => setMode(e.target.value as 'speech' | 'music')}><option value="speech">Konuşma / Röportaj</option><option value="music">Müzik / Vokal</option></select></label>
         <label><span><Languages size={15}/> Söz çıktısı</span><select value={task} onChange={e => setTask(e.target.value as 'transcribe' | 'translate')}><option value="transcribe">Orijinal sözler · kaynak dili koru</option><option value="translate">İngilizce çeviri · dili değiştir</option></select><small className="control-hint">{task === "transcribe" ? "Şarkı hangi dildeyse sözler o dilde kalır." : "Bu seçenek sözleri İngilizceye çevirir."}</small></label>
         <button className="primary" disabled={!file || busy} onClick={transcribe}>{busy ? <><LoaderCircle className="spin" size={17} /> Analiz ediliyor…</> : <><Sparkles size={17} /> Sesi analiz et</>}</button>
