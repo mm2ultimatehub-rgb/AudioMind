@@ -12,7 +12,7 @@ from faster_whisper import WhisperModel
 
 APP_NAME = "AudioMind API"
 APP_VERSION = "0.2.0"
-MODEL_NAME = os.getenv("WHISPER_MODEL", "small")
+MODEL_NAME = os.getenv("WHISPER_MODEL", "tiny")
 DEVICE = os.getenv("WHISPER_DEVICE", "auto")
 COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
 MAX_UPLOAD_MB = max(1, int(os.getenv("MAX_UPLOAD_MB", "200")))
@@ -32,7 +32,7 @@ def get_model() -> WhisperModel:
     if _model is None:
         with _model_lock:
             if _model is None:
-                _model = WhisperModel(MODEL_NAME, device=DEVICE, compute_type=COMPUTE_TYPE)
+                _model = WhisperModel(MODEL_NAME, device=DEVICE, compute_type=COMPUTE_TYPE, cpu_threads=1, num_workers=1)
     return _model
 
 
@@ -87,7 +87,8 @@ def transcribe(file: UploadFile = File(...), language: str = Form("auto"), task:
                 task=task,
                 word_timestamps=True,
                 vad_filter=(mode == "speech"),
-                beam_size=5,
+                beam_size=1,
+                best_of=1,
                 condition_on_previous_text=True,
             )
             segments: list[dict[str, Any]] = []
