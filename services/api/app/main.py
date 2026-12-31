@@ -13,7 +13,7 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from faster_whisper import BatchedInferencePipeline, WhisperModel
 from faster_whisper.audio import decode_audio
-from faster_whisper.tokenizer import LANGUAGES
+from faster_whisper.tokenizer import _LANGUAGE_CODES as WHISPER_LANGUAGE_CODES
 
 from .language_detection import (
     build_language_sample_starts,
@@ -23,7 +23,7 @@ from .language_detection import (
 )
 
 APP_NAME = "AudioMind API"
-APP_VERSION = "0.3.2"
+APP_VERSION = "0.4.0"
 logger = logging.getLogger(APP_NAME)
 MODEL_NAME = os.getenv("WHISPER_MODEL", "tiny")
 DEVICE = os.getenv("WHISPER_DEVICE", "auto")
@@ -82,7 +82,7 @@ def health() -> dict[str, Any]:
 @app.get("/api/languages")
 def supported_languages() -> list[dict[str, str]]:
     """Return every language exposed by the installed Faster-Whisper tokenizer."""
-    return [{"code": code, "name": name} for code, name in sorted(LANGUAGES.items(), key=lambda item: item[1].casefold())]
+    return [{"code": code, "name": code.upper()} for code in WHISPER_LANGUAGE_CODES]
 
 
 
