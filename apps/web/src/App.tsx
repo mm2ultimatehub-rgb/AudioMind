@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Upload, Play, Pause, Download, FileAudio, Languages, Sparkles, Clock3, AlertCircle, CheckCircle2, LoaderCircle, X, Music2, MessageSquareText, ShieldCheck } from 'lucide-react';
 
 type Word = { text: string; start: number; end: number; probability: number };
-type Segment = { id: number; start: number; end: number; text: string; words: Word[]; language?: string | null; language_probability?: number; language_source?: 'segment_audio' | 'song_estimate' | 'manual' | null };
+type Segment = { id: number; start: number; end: number; text: string; words: Word[]; language?: string | null; language_probability?: number; language_source?: 'segment_audio' | 'song_estimate' | 'manual' | 'text_script' | null };
 type Result = { filename: string; language: string; language_probability: number; detected_languages?: { code: string; windows: number; average_probability: number; segment_count?: number; segment_windows?: number; segment_probability?: number; source?: string }[]; language_mode?: 'single' | 'mixed' | 'uncertain' | 'manual'; duration: number; segments: Segment[]; text: string; model: string; task: string; mode: string };
 const API = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
 const stamp = (n: number) => { const v = Math.max(0, Number.isFinite(n) ? n : 0), s = Math.floor(v); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}.${Math.floor((v % 1) * 10)}`; };
@@ -80,7 +80,7 @@ export default function App() {
         const xhr = new XMLHttpRequest();
         requestRef.current = xhr;
         xhr.open('POST', `${API}/api/transcribe/start`);
-        xhr.timeout = 8 * 60 * 1000;
+        xhr.timeout = 15 * 60 * 1000;
         xhr.upload.onprogress = event => {
           if (event.lengthComputable) setUploadProgress(Math.round(event.loaded / event.total * 100));
         };
@@ -93,7 +93,7 @@ export default function App() {
           resolve(body as {job_id:string});
         };
         xhr.onerror = () => reject(new Error('Dosya yüklenirken API sunucusuna bağlantı kesildi. API adresini ve CORS ayarlarını kontrol et.'));
-        xhr.ontimeout = () => reject(new Error('Dosya yükleme zaman aşımına uğradı. Daha küçük bir dosyayla tekrar dene.'));
+        xhr.ontimeout = () => reject(new Error('Dosya yükleme 15 dakikalık sınırı aştı. Bağlantını kontrol edip daha küçük bir dosyayla tekrar dene.'));
         xhr.onabort = () => reject(new Error('Dosya yükleme iptal edildi.'));
         xhr.send(form);
       });
@@ -101,12 +101,48 @@ export default function App() {
       setAnalysisStage('queued');
       setAnalysisMessage('Dosya sunucuya ulaştı; analiz sırasına alındı.');
       const startedAt = Date.now();
+      let consecutivePollFailures = 0;
       while (true) {
-        if (Date.now() - startedAt > 8 * 60 * 1000) throw new Error('Analiz 8 dakikada tamamlanmadı. Sunucu yanıt vermeyi bıraktı; tekrar deneyebilirsin.');
-        const response = await fetch(`${API}/api/jobs/${started.job_id}`, { cache: 'no-store' });
+        if (Date.now() - startedAt > 20 * 60 * 1000) {
+          throw new Error('Analiz 20 dakikalık güvenli bekleme sınırına ulaştı. Bu, sunucunun kapandığı anlamına gelmeyebilir; uzun kayıtlar veya yoğunluk süreyi uzatabilir.');
+        }
+
+        let response: Response;
+        try {
+          const pollController = new AbortController();
+          const pollTimeout = window.setTimeout(() => pollController.abort(), 15000);
+          try {
+            response = await fetch(`${API}/api/jobs/${started.job_id}`, {
+              cache: 'no-store',
+              signal: pollController.signal,
+            });
+          } finally {
+            window.clearTimeout(pollTimeout);
+          }
+        } catch {
+          consecutivePollFailures += 1;
+          if (consecutivePollFailures >= 12) {
+            throw new Error('Sunucu bağlantısı art arda kesildi. Analiz sunucuda sürüyor olabilir; bağlantını kontrol etmeden aynı dosyayı yeniden yükleme.');
+          }
+          setAnalysisMessage(`Sunucuyla bağlantı geçici olarak kesildi; yeniden deneniyor (${consecutivePollFailures}/12).`);
+          await new Promise(resolve => window.setTimeout(resolve, Math.min(6000, 1200 + consecutivePollFailures * 400)));
+          continue;
+        }
+
+        if (response.status >= 500) {
+          consecutivePollFailures += 1;
+          if (consecutivePollFailures >= 12) {
+            throw new Error('Analiz sunucusu art arda geçici hata döndürdü. İşlem sunucuda sürüyor olabilir; biraz sonra yeniden bağlanıp kontrol et.');
+          }
+          setAnalysisMessage(`Sunucu geçici bir hata verdi; yeniden deneniyor (${consecutivePollFailures}/12).`);
+          await new Promise(resolve => window.setTimeout(resolve, Math.min(6000, 1200 + consecutivePollFailures * 400)));
+          continue;
+        }
+
         let job: any = {};
         try { job = await response.json(); } catch { /* handled below */ }
         if (!response.ok) throw new Error(job.detail || `Analiz durumu alınamadı (HTTP ${response.status}).`);
+        consecutivePollFailures = 0;
         setAnalysisStage(job.stage || 'processing');
         setAnalysisProgress(Number(job.progress || 0));
         setAnalysisMessage(job.message || 'Sunucu analiz yapıyor; durum güncelleniyor.');
@@ -206,16 +242,16 @@ export default function App() {
           <div className="motion-glow motion-glow-a"/><div className="motion-glow motion-glow-b"/>
           <div className="motion-topline"><span><i/> LIVE LYRIC SYNC</span><span>{stamp(current)} <b>/</b> {stamp(result.duration)}</span></div>
           <div className="motion-center"><div className="motion-previous">{previousSegment?.text || '♪'}</div><div className="motion-current">{activeSegment?.words?.length ? activeSegment.words.map((word, index) => <span key={index} className={current >= word.start && current <= word.end ? 'word-live' : current > word.end ? 'word-past' : ''}>{word.text}{' '}</span>) : <span>{activeSegment?.text || 'Müziği başlat ve sözlerle eşlik et'}</span>}</div><div className="motion-next">{nextSegment?.text || '♪'}</div></div>
-          <div className="motion-bottom"><div className="motion-bars">{Array.from({length:36},(_,i)=><i key={i}/>)}</div><span>{activeSegment?.language ? languageName(activeSegment.language) : result.language_mode === 'single' ? languageName(result.language) : 'Dil belirsiz'} <b>·</b> {activeSegment?.language_source === 'song_estimate' ? 'GENEL DİL TAHMİNİ' : activeSegment?.language_source === 'manual' ? 'MANUEL DİL' : 'WORD-SYNCED LYRICS'}</span></div>
+          <div className="motion-bottom"><div className="motion-bars">{Array.from({length:36},(_,i)=><i key={i}/>)}</div><span>{activeSegment?.language ? languageName(activeSegment.language) : result.language_mode === 'single' ? languageName(result.language) : 'Dil belirsiz'} <b>·</b> {activeSegment?.language_source === 'song_estimate' ? 'GENEL DİL TAHMİNİ' : activeSegment?.language_source === 'manual' ? 'MANUEL DİL' : activeSegment?.language_source === 'text_script' ? 'YAZI SİSTEMİ' : 'SES PENCERESİ'}</span></div>
           <div className="motion-progress"><i style={{width:Math.min(100,current/(result.duration || 1)*100) + '%'}}/></div>
         </div>}
         {lyricsView === 'transcript' && <><div className="wordtoggle"><button onClick={() => setShowWords(v => !v)}>{showWords ? 'Kelime zamanlarını gizle' : 'Kelime zamanlarını göster'}</button></div>
         <div className="segments">{result.segments.map(s => <div className={`segment ${current >= s.start && current <= s.end ? 'active' : ''}`} key={s.id}>
-          <button className="segmentmain" type="button" onClick={() => seek(s.start)}><time>{stamp(s.start)}</time><span className="segment-copy"><span>{s.text}</span>{s.language && <small className={`segment-language ${s.language_source === 'song_estimate' ? 'estimated' : ''}`}>{languageName(s.language)}{s.language_source === 'song_estimate' ? ' · genel tahmin' : s.language_source === 'manual' ? ' · elle seçildi' : ''}</small>}</span><small>{stamp(s.end)}</small></button>
+          <button className="segmentmain" type="button" onClick={() => seek(s.start)}><time>{stamp(s.start)}</time><span className="segment-copy"><span>{s.text}</span>{s.language && <small className={`segment-language ${s.language_source === 'song_estimate' ? 'estimated' : ''}`}>{languageName(s.language)}{s.language_source === 'song_estimate' ? ' · genel tahmin' : s.language_source === 'manual' ? ' · elle seçildi' : s.language_source === 'text_script' ? ' · yazı sistemi' : ' · ses bölgesi'}</small>}</span><small>{stamp(s.end)}</small></button>
           {showWords && s.words?.length > 0 && <div className="words">{s.words.map((w, i) => <button type="button" key={`${s.id}-${i}`} onClick={() => seek(w.start)}><time>{stamp(w.start)}</time><span>{w.text}</span></button>)}</div>}
         </div>)}</div></>}
       </>}
-      <p className="footnote">Zaman damgaları yapay zekâ tarafından tahmin edilir. Satır yanındaki dil etiketi o bölümün sesinden alınan yerel tahmindir; kısa sözlerde ve hızlı dil geçişlerinde belirsiz kalabilir. ~ işaretli etiketler yalnızca şarkının genel dil tahminidir. Müzik, üst üste binen sesler ve arka plan gürültüsü doğruluğu etkileyebilir.</p>
+      <p className="footnote">Zaman damgaları yapay zekâ tarafından tahmin edilir. Satır yanındaki dil etiketi ses pencereleri veya belirgin yazı sistemi işaretlerinden hesaplanır; kısa sözlerde ve hızlı dil geçişlerinde belirsiz kalabilir. ~ işaretli etiketler yalnızca şarkının genel dil tahminidir. Müzik, üst üste binen sesler ve arka plan gürültüsü doğruluğu etkileyebilir.</p>
     </section>}
     <section className="features" id="ozellikler"><div className="section-intro"><span className="kicker">AUDIO MIND İLE</span><h2>Sadece yazıya dökme.<br/><em>Kontrolü de eline al.</em></h2></div><div className="feature-grid"><article><span className="feature-icon"><Clock3/></span><h3>Her kelimenin zamanı</h3><p>Kelime ve cümle zamanlarını ayrı ayrı gör. İlgili satıra dokunup kaydın tam o noktasına git.</p></article><article><span className="feature-icon"><Music2/></span><h3>Konuşma ve vokal</h3><p>Röportaj, ders, sesli not veya müzik vokallerini farklı analiz modlarıyla işle.</p></article><article><span className="feature-icon"><Languages/></span><h3>Çok dilli çözümleme</h3><p>Dili otomatik algıla ya da desteklenen diller arasından kendin seç. İstersen İngilizce çeviri al.</p></article><article><span className="feature-icon"><Download/></span><h3>Kolay dışa aktarım</h3><p>Metni TXT olarak sakla veya altyazı çalışmalarında kullanmak için SRT çıktısı indir.</p></article></div></section><section className="how" id="nasil-calisir"><div><span className="kicker">ÜÇ ADIMDA</span><h2>Kaydı metne dönüştür.</h2><p>Dosya seçiminden zaman kodlu sonuca kadar tüm süreç tek bir çalışma alanında.</p></div><div className="steps"><div><b>01</b><span><strong>Dosyanı ekle</strong><small>Cihazından ses veya video kaydını seç.</small></span></div><div><b>02</b><span><strong>Analizi başlat</strong><small>Dil ve içerik türünü seç, yapay zekâ çözümlesin.</small></span></div><div><b>03</b><span><strong>Dinle ve dışa aktar</strong><small>Zaman damgalarını kontrol et, TXT veya SRT indir.</small></span></div></div></section><section className="privacy-note"><ShieldCheck/><div><b>Dosyaların kalıcı olarak arşivlenmez.</b><p>Mevcut API, yüklenen dosyayı analiz için geçici olarak işler ve istek tamamlandığında geçici dosyayı siler. Bu sürümde çevrimdışı cihaz içi model henüz bulunmaz.</p></div></section><footer className="footer"><a href="#top">Audio<span>Mind</span></a><span>© 2026 AudioMind · Sesini anlama dönüştür.</span><a href="#top">Başa dön ↑</a></footer>
   </main>;
