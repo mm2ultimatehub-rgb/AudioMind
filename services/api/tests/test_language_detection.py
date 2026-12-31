@@ -2,6 +2,7 @@ import unittest
 
 from app.language_detection import (
     build_language_sample_starts,
+    build_transcription_clip_timestamps,
     classify_segment_language,
     detect_script_language,
     language_at_time,
@@ -19,6 +20,19 @@ class LanguageDetectionTests(unittest.TestCase):
         self.assertEqual(starts[0], 0.0)
         self.assertAlmostEqual(starts[-1], 468.0, places=1)
         self.assertEqual(starts, sorted(starts))
+
+    def test_transcription_clips_cover_recording_without_gaps(self):
+        clips = build_transcription_clip_timestamps(91.0)
+        self.assertEqual(clips[0]["start"], 0.0)
+        self.assertEqual(clips[-1]["end"], 91.0)
+        self.assertTrue(all(clip["end"] - clip["start"] <= 30.0 for clip in clips))
+        for previous, current in zip(clips, clips[1:]):
+            self.assertAlmostEqual(previous["end"], current["start"], places=3)
+
+    def test_transcription_clips_do_not_create_tiny_tail(self):
+        clips = build_transcription_clip_timestamps(31.0)
+        self.assertEqual(len(clips), 2)
+        self.assertGreaterEqual(clips[-1]["end"] - clips[-1]["start"], 10.0)
 
     def test_korean_hangul_is_detected_without_audio_inference(self):
         self.assertEqual(detect_script_language("사랑해 오늘도 너를"), ("ko", 0.98))
