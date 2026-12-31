@@ -21,7 +21,7 @@ from .language_detection import (
 )
 
 APP_NAME = "AudioMind API"
-APP_VERSION = "0.3.1"
+APP_VERSION = "0.3.2"
 logger = logging.getLogger(APP_NAME)
 MODEL_NAME = os.getenv("WHISPER_MODEL", "tiny")
 DEVICE = os.getenv("WHISPER_DEVICE", "auto")
