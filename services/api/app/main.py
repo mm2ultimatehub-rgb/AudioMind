@@ -194,8 +194,9 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
             )
             info_duration = max(float(info.duration or duration), 0.1)
             segments: list[dict[str, Any]] = []
-            segment_language_votes: dict[str, list[float]] = {}
-            segment_language_cache: dict[int, tuple[str | None, float]] = {}
+            # Reuse the four language-scan windows already computed above.
+            # Do not run another neural language detector for every lyric chunk:
+            # that multiplied inference cost and could stall the 512 MiB service.
             for segment in segments_iter:
                 with _jobs_lock:
                     if _jobs.get(job_id, {}).get("cancel_requested"):
@@ -206,65 +207,24 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
                     for word in (segment.words or [])
                 ]
 
-                segment_language = None
-                segment_language_probability = 0.0
-                segment_language_source = None
+                segment_language = selected_language if manual_language else None
+                segment_language_probability = 1.0 if manual_language else 0.0
+                segment_language_source = "manual" if manual_language else None
 
-                if manual_language:
-                    segment_language = selected_language
-                    segment_language_probability = 1.0
-                    segment_language_source = "manual"
-                else:
-                    # Probe an 8-second audio context around the lyric line. Nearby
-                    # Whisper segments share one cached context to avoid repeatedly
-                    # running language identification on almost identical audio.
+                if not manual_language:
                     midpoint = (float(segment.start) + float(segment.end)) / 2
-                    bucket = int(max(0.0, midpoint) // 6.0)
-                    if bucket not in segment_language_cache:
-                        center = (bucket + 0.5) * 6.0
-                        probe_start = max(0.0, center - 4.0)
-                        probe_end = min(duration, center + 4.0)
-                        probe_audio = audio[int(probe_start * 16000):int(probe_end * 16000)]
-                        local_code = None
-                        local_probability = 0.0
-                        if len(probe_audio) >= int(3.0 * 16000):
-                            try:
-                                local_code, local_probability, local_probs = model.detect_language(
-                                    audio=probe_audio,
-                                    language_detection_segments=1,
-                                    language_detection_threshold=0.35,
-                                )
-                                local_probability = float(local_probability or 0.0)
-                                alternatives = [
-                                    float(score) for code, score in (local_probs or [])
-                                    if str(code) != str(local_code)
-                                ]
-                                second_probability = max(alternatives, default=0.0)
-                                # A high top score alone can still be misleading in
-                                # singing; require a minimum lead over the runner-up.
-                                confident = (
-                                    bool(local_code)
-                                    and local_probability >= 0.42
-                                    and (not alternatives or local_probability - second_probability >= 0.08)
-                                )
-                                if not confident:
-                                    local_code = None
-                            except Exception:
-                                # Language probing is optional; never fail lyric extraction.
-                                local_code = None
-                                local_probability = 0.0
-                        segment_language_cache[bucket] = (
-                            str(local_code) if local_code else None,
-                            local_probability if local_code else 0.0,
-                        )
-                        if local_code:
-                            segment_language_votes.setdefault(str(local_code), []).append(local_probability)
-
-                    segment_language, segment_language_probability = segment_language_cache[bucket]
-                    if segment_language:
-                        segment_language_source = "segment_audio"
-                    elif selected_language and not mixed_language:
-                        # This is a song-level fallback, not a line-level detection.
+                    nearest = min(
+                        language_windows,
+                        key=lambda sample: abs(((sample["start"] + sample["end"]) / 2) - midpoint),
+                        default=None,
+                    )
+                    if nearest and float(nearest.get("probability", 0.0)) >= 0.55:
+                        sample_center = (nearest["start"] + nearest["end"]) / 2
+                        if abs(sample_center - midpoint) <= 18.0:
+                            segment_language = nearest["language"]
+                            segment_language_probability = float(nearest["probability"])
+                            segment_language_source = "segment_audio"
+                    if segment_language is None and selected_language and not mixed_language:
                         segment_language = selected_language
                         segment_language_probability = (
                             sum(language_votes.get(selected_language, [])) / len(language_votes[selected_language])
@@ -290,57 +250,16 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
                 )
 
         update_job(job_id, stage="finalize", progress=96, message="Son sözler birleştiriliyor; zaman damgaları ve dil özeti hazırlanıyor.")
-        # Combine the broad song scan with per-segment language probes.
-        # Keep short/uncertain segments unlabelled rather than guessing.
-        if not manual_language and segment_language_votes:
+        # Per-line labels reuse the initial scan; no extra model inference here.
+        if not manual_language:
             segment_counts: dict[str, int] = {}
             for segment_item in segments:
                 code = segment_item.get("language")
                 if code and segment_item.get("language_source") == "segment_audio":
                     segment_counts[code] = segment_counts.get(code, 0) + 1
+            for language_item in detected_languages:
+                language_item["segment_count"] = segment_counts.get(language_item["code"], 0)
 
-            segment_language_summary = [
-                {
-                    "code": code,
-                    "windows": len(scores),
-                    "segment_count": segment_counts.get(code, 0),
-                    "average_probability": round(sum(scores) / len(scores), 4),
-                    "source": "segment_audio",
-                }
-                for code, scores in sorted(
-                    segment_language_votes.items(),
-                    key=lambda item: (len(item[1]), sum(item[1]) / len(item[1])),
-                    reverse=True,
-                )
-            ]
-            known_codes = {item["code"] for item in detected_languages}
-            for item in segment_language_summary:
-                if item["code"] in known_codes:
-                    existing = next(language_item for language_item in detected_languages if language_item["code"] == item["code"])
-                    existing["segment_count"] = item["segment_count"]
-                    existing["segment_windows"] = item["windows"]
-                    existing["segment_probability"] = item["average_probability"]
-                    existing["source"] = "window_and_segment"
-                else:
-                    detected_languages.append(item)
-
-            # Call a song multilingual only when at least two languages recur in
-            # independent local windows. One isolated uncertain window is not enough.
-            recurring_local_languages = [
-                code for code, scores in segment_language_votes.items()
-                if (len(scores) >= 2 and (sum(scores) / len(scores)) >= 0.50)
-                or (len(scores) == 1 and scores[0] >= 0.68)
-            ]
-            if len(recurring_local_languages) >= 2:
-                mixed_language = True
-                selected_language = None
-                # A late multilingual decision invalidates any earlier song-wide
-                # fallback labels; leave those lines unlabelled rather than wrong.
-                for segment_item in segments:
-                    if segment_item.get("language_source") == "song_estimate":
-                        segment_item["language"] = None
-                        segment_item["language_probability"] = 0.0
-                        segment_item["language_source"] = None
         info_language = str(info.language or "unknown")
         final_language = "mixed" if mixed_language else selected_language or info_language
         confidence = (
