@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +12,7 @@ import httpx
 GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 GROQ_MODEL = os.getenv("GROQ_ASR_MODEL", "whisper-large-v3")
 MAX_GROQ_FILE_BYTES = 24 * 1024 * 1024
-CHUNK_SECONDS = 300
+CHUNK_SECONDS = 90
 
 LANGUAGE_ALIASES = {
     "english": "en", "turkish": "tr", "azerbaijani": "az", "russian": "ru",
@@ -72,10 +73,8 @@ def group_word_timestamps(words: list[dict[str, Any]], language: str, first_id: 
 
 
 def _prepare_chunks(file_path: str, workdir: str) -> list[tuple[str, float]]:
-    size = os.path.getsize(file_path)
-    if size <= MAX_GROQ_FILE_BYTES:
-        return [(file_path, 0.0)]
-
+    # Analyze every song in independent windows to catch language changes
+    # between verses, and stay below the provider's free upload-size ceiling.
     pattern = str(Path(workdir) / "part_%03d.flac")
     command = [
         "ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
@@ -156,8 +155,14 @@ def transcribe_with_groq(
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=timeout,
         ) as client:
+            last_request_at = 0.0
             for chunk_index, (chunk_path, offset) in enumerate(chunks):
+                if last_request_at:
+                    wait_for = 6.1 - (time.monotonic() - last_request_at)
+                    if wait_for > 0:
+                        time.sleep(wait_for)
                 payload = _request_chunk(client, chunk_path, requested_language, "")
+                last_request_at = time.monotonic()
                 chunk_count += 1
                 code = normalize_language(payload.get("language"))
                 if code != "unknown":
