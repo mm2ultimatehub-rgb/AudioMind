@@ -15,6 +15,8 @@ from faster_whisper import BatchedInferencePipeline, WhisperModel
 from faster_whisper.audio import decode_audio
 from faster_whisper.tokenizer import _LANGUAGE_CODES as WHISPER_LANGUAGE_CODES
 
+from .qwen_client import QWEN_SUPPORTED_CODES, transcribe_with_qwen
+
 from .language_detection import (
     build_language_sample_starts,
     build_transcription_clip_timestamps,
@@ -23,11 +25,12 @@ from .language_detection import (
 )
 
 APP_NAME = "AudioMind API"
-APP_VERSION = "0.4.0"
+APP_VERSION = "0.5.0"
 logger = logging.getLogger(APP_NAME)
 MODEL_NAME = os.getenv("WHISPER_MODEL", "tiny")
 DEVICE = os.getenv("WHISPER_DEVICE", "auto")
 COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
+QWEN_ASR_URL = os.getenv("QWEN_ASR_URL", "").strip()
 MAX_UPLOAD_MB = max(1, int(os.getenv("MAX_UPLOAD_MB", "200")))
 CHUNK_SIZE = 1024 * 1024
 ALLOWED_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".mp4", ".webm", ".mpeg", ".mpga", ".3gp", ".wma"}
@@ -76,7 +79,7 @@ def root() -> dict[str, str]:
 
 @app.get("/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, "service": APP_NAME, "version": APP_VERSION, "model": MODEL_NAME, "device": DEVICE, "model_loaded": _model is not None, "max_upload_mb": MAX_UPLOAD_MB}
+    return {"ok": True, "service": APP_NAME, "version": APP_VERSION, "model": MODEL_NAME, "device": DEVICE, "model_loaded": _model is not None, "engine": "qwen3-asr" if QWEN_ASR_URL else "faster-whisper", "qwen_configured": bool(QWEN_ASR_URL), "max_upload_mb": MAX_UPLOAD_MB}
 
 
 @app.get("/api/languages")
@@ -100,6 +103,35 @@ def update_job(job_id: str, **values: Any) -> None:
 
 def run_transcription_job(job_id: str, temp_path: str, filename: str, language: str, task: str, mode: str) -> None:
     try:
+        requested_language = language.strip().lower()
+        use_qwen = bool(QWEN_ASR_URL) and task == "transcribe" and (
+            requested_language in {"", "auto"} or requested_language in QWEN_SUPPORTED_CODES
+        )
+        if use_qwen:
+            update_job(
+                job_id,
+                status="processing",
+                stage="qwen_gpu",
+                progress=8,
+                message="Qwen3-ASR 1.7B GPU motoru hazırlanıyor; şarkı kısa bölümlerde ayrı ayrı dinleniyor.",
+            )
+            result = transcribe_with_qwen(temp_path, filename, language, mode)
+            update_job(
+                job_id,
+                status="completed",
+                stage="completed",
+                progress=100,
+                message="Qwen3-ASR analizi tamamlandı. Şarkı bölümleri ve mevcut kelime zamanları hazır.",
+                result=result,
+            )
+            return
+        if QWEN_ASR_URL and task == "transcribe" and requested_language not in {"", "auto"}:
+            update_job(
+                job_id,
+                stage="whisper_fallback",
+                progress=4,
+                message="Seçilen dil Qwen3-ASR listesinde bulunmuyor; mevcut Whisper motoruna geçiliyor.",
+            )
         update_job(job_id, status="processing", stage="model", progress=4, message="Whisper modeli hazırlanıyor; ilk açılışta model belleğe yükleniyor.")
         model = get_model()
         update_job(job_id, stage="decode", progress=9, message="Ses dosyası çözümleniyor ve dil taraması için hazırlanıyor.")
