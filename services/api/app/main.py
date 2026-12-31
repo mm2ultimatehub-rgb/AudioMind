@@ -252,11 +252,16 @@ def start_transcription(file: UploadFile = File(...), language: str = Form("auto
         raise HTTPException(status_code=400, detail="mode must be speech or music.")
     temp_path = save_upload(file, suffix)
     job_id = uuid.uuid4().hex
+    now = time.time()
     with _jobs_lock:
+        # Keep completed job results bounded on the small free API instance.
+        for old_id, old_job in list(_jobs.items()):
+            if now - float(old_job.get("updated_at", now)) > 3600:
+                _jobs.pop(old_id, None)
         _jobs[job_id] = {
             "id": job_id, "status": "queued", "stage": "queued", "progress": 2,
             "message": "Dosya sunucuya ulaştı. Analiz sırasına alındı.",
-            "created_at": time.time(), "updated_at": time.time(), "result": None,
+            "created_at": now, "updated_at": now, "result": None,
             "error": None, "cancel_requested": False,
         }
     worker = threading.Thread(target=run_transcription_job, args=(job_id, temp_path, file.filename or "audio", language, task, mode), daemon=True)
