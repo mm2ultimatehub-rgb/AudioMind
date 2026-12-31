@@ -328,11 +328,19 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
             # independent local windows. One isolated uncertain window is not enough.
             recurring_local_languages = [
                 code for code, scores in segment_language_votes.items()
-                if len(scores) >= 2 and (sum(scores) / len(scores)) >= 0.50
+                if (len(scores) >= 2 and (sum(scores) / len(scores)) >= 0.50)
+                or (len(scores) == 1 and scores[0] >= 0.68)
             ]
             if len(recurring_local_languages) >= 2:
                 mixed_language = True
                 selected_language = None
+                # A late multilingual decision invalidates any earlier song-wide
+                # fallback labels; leave those lines unlabelled rather than wrong.
+                for segment_item in segments:
+                    if segment_item.get("language_source") == "song_estimate":
+                        segment_item["language"] = None
+                        segment_item["language_probability"] = 0.0
+                        segment_item["language_source"] = None
         info_language = str(info.language or "unknown")
         final_language = "mixed" if mixed_language else selected_language or info_language
         confidence = (
