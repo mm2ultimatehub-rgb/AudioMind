@@ -16,6 +16,7 @@ from faster_whisper.audio import decode_audio
 from faster_whisper.tokenizer import _LANGUAGE_CODES as WHISPER_LANGUAGE_CODES
 
 from .qwen_client import QWEN_SUPPORTED_CODES, transcribe_with_qwen
+from .groq_client import transcribe_with_groq
 
 from .language_detection import (
     build_language_sample_starts,
@@ -25,12 +26,13 @@ from .language_detection import (
 )
 
 APP_NAME = "AudioMind API"
-APP_VERSION = "0.5.0"
+APP_VERSION = "0.6.0"
 logger = logging.getLogger(APP_NAME)
 MODEL_NAME = os.getenv("WHISPER_MODEL", "tiny")
 DEVICE = os.getenv("WHISPER_DEVICE", "auto")
 COMPUTE_TYPE = os.getenv("WHISPER_COMPUTE_TYPE", "int8")
 QWEN_ASR_URL = os.getenv("QWEN_ASR_URL", "").strip()
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 MAX_UPLOAD_MB = max(1, int(os.getenv("MAX_UPLOAD_MB", "200")))
 CHUNK_SIZE = 1024 * 1024
 ALLOWED_EXTENSIONS = {".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus", ".mp4", ".webm", ".mpeg", ".mpga", ".3gp", ".wma"}
@@ -79,7 +81,7 @@ def root() -> dict[str, str]:
 
 @app.get("/health")
 def health() -> dict[str, Any]:
-    return {"ok": True, "service": APP_NAME, "version": APP_VERSION, "model": MODEL_NAME, "device": DEVICE, "model_loaded": _model is not None, "engine": "qwen3-asr" if QWEN_ASR_URL else "faster-whisper", "qwen_configured": bool(QWEN_ASR_URL), "max_upload_mb": MAX_UPLOAD_MB}
+    return {"ok": True, "service": APP_NAME, "version": APP_VERSION, "model": MODEL_NAME, "device": DEVICE, "model_loaded": _model is not None, "engine": "groq-whisper-large-v3" if GROQ_API_KEY else ("qwen3-asr" if QWEN_ASR_URL else "faster-whisper"), "groq_configured": bool(GROQ_API_KEY), "qwen_configured": bool(QWEN_ASR_URL), "max_upload_mb": MAX_UPLOAD_MB}
 
 
 @app.get("/api/languages")
@@ -104,6 +106,33 @@ def update_job(job_id: str, **values: Any) -> None:
 def run_transcription_job(job_id: str, temp_path: str, filename: str, language: str, task: str, mode: str) -> None:
     try:
         requested_language = language.strip().lower()
+        if GROQ_API_KEY and task == "transcribe":
+            update_job(
+                job_id,
+                status="processing",
+                stage="groq_whisper",
+                progress=8,
+                message="Groq Whisper Large v3 ücretsiz kotasıyla şarkı bölümleri ve kelime zamanları analiz ediliyor.",
+            )
+            try:
+                result = transcribe_with_groq(temp_path, filename, language, mode)
+                update_job(
+                    job_id,
+                    status="completed",
+                    stage="completed",
+                    progress=100,
+                    message="Whisper Large v3 analizi tamamlandı. Şarkı bölümleri ve kelime zamanları hazır.",
+                    result=result,
+                )
+                return
+            except Exception as groq_error:
+                logger.warning("Groq free transcription unavailable; using local fallback: %s", groq_error)
+                update_job(
+                    job_id,
+                    stage="local_fallback",
+                    progress=12,
+                    message="Ücretsiz Groq kotası veya bağlantısı kullanılamadı; yerel Whisper yedeğine geçiliyor.",
+                )
         use_qwen = bool(QWEN_ASR_URL) and task == "transcribe" and (
             requested_language in {"", "auto"} or requested_language in QWEN_SUPPORTED_CODES
         )
