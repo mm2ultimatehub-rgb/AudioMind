@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Upload, Play, Pause, Download, FileAudio, Languages, Sparkles, Clock3, AlertCircle, CheckCircle2, LoaderCircle, X, Music2, MessageSquareText, ShieldCheck } from 'lucide-react';
 
-type Word = { text: string; start: number; end: number; probability: number };
-type Segment = { id: number; start: number; end: number; text: string; words: Word[]; language?: string | null; language_probability?: number | null; language_source?: 'segment_audio' | 'song_estimate' | 'manual' | 'text_script' | 'qwen_asr' | null };
+type Word = { text: string; start: number; end: number; probability?: number | null };
+type Segment = { id: number; start: number; end: number; text: string; words: Word[]; language?: string | null; language_probability?: number | null; language_source?: 'segment_audio' | 'song_estimate' | 'manual' | 'text_script' | 'qwen_asr' | 'groq_whisper' | null };
 type Result = { filename: string; language: string; language_probability: number | null; detected_languages?: { code: string; windows: number; average_probability: number | null; segment_count?: number; segment_windows?: number; segment_probability?: number; source?: string }[]; language_mode?: 'single' | 'mixed' | 'uncertain' | 'manual'; word_timing_coverage?: { timestamped_segments: number; total_segments: number; timestamped_words: number; method: string }; duration: number; segments: Segment[]; text: string; model: string; task: string; mode: string };
 const API = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
 const stamp = (n: number) => { const v = Math.max(0, Number.isFinite(n) ? n : 0), s = Math.floor(v); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}.${Math.floor((v % 1) * 10)}`; };
