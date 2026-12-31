@@ -34,7 +34,8 @@ export default function App() {
   const video = useRef<HTMLVideoElement>(null);
   const media = () => video.current || audio.current;
   const input = useRef<HTMLInputElement>(null);
-  const activeSegmentIndex = result ? Math.min(Math.max(0, result.segments.findIndex(segment => current <= segment.end)), result.segments.length - 1) : 0;
+  const matchedSegmentIndex = result ? result.segments.findIndex(segment => current <= segment.end) : -1;
+  const activeSegmentIndex = result ? (matchedSegmentIndex < 0 ? result.segments.length - 1 : Math.max(0, matchedSegmentIndex)) : 0;
   const activeSegment = result?.segments[activeSegmentIndex];
   const previousSegment = result?.segments[activeSegmentIndex - 1];
   const nextSegment = result?.segments[activeSegmentIndex + 1];
