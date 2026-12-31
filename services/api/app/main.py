@@ -11,13 +11,17 @@ from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from faster_whisper import WhisperModel
+from faster_whisper import BatchedInferencePipeline, WhisperModel
 from faster_whisper.audio import decode_audio
 
-from .language_detection import build_language_sample_starts, classify_segment_language
+from .language_detection import (
+    build_language_sample_starts,
+    build_transcription_clip_timestamps,
+    classify_segment_language,
+)
 
 APP_NAME = "AudioMind API"
-APP_VERSION = "0.3.0"
+APP_VERSION = "0.3.1"
 logger = logging.getLogger(APP_NAME)
 MODEL_NAME = os.getenv("WHISPER_MODEL", "tiny")
 DEVICE = os.getenv("WHISPER_DEVICE", "auto")
@@ -230,24 +234,36 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
                 update_job(job_id, stage="language_decision", progress=22, message=f"Kullanıcının seçtiği {selected_language.upper()} dili kullanılacak.", detected_languages=detected_languages, language_mode="manual")
 
             update_job(job_id, stage="transcribe", progress=25, message="Vokal çözümlemesi başlıyor; kelime ve zaman damgaları çıkarılıyor.")
-            segments_iter, info = model.transcribe(
-                audio,
-                language=selected_language,
-                task=task,
-                word_timestamps=True,
-                vad_filter=(mode == "speech"),
-                beam_size=1,
-                best_of=1,
-                condition_on_previous_text=(mode != "music"),
-                multilingual=not manual_language,
-                language_detection_threshold=0.35,
-                language_detection_segments=1,
-            )
+            # BatchedInferencePipeline performs a language decision for each
+            # encoded 30-second batch when multilingual=True. batch_size=1 keeps
+            # peak decode memory bounded on the small Render instance.
+            batch_pipeline = BatchedInferencePipeline(model=model)
+            transcription_options: dict[str, Any] = {
+                "language": selected_language,
+                "task": task,
+                "word_timestamps": True,
+                "vad_filter": mode == "speech",
+                "beam_size": 1,
+                "best_of": 1,
+                "multilingual": not manual_language,
+                "language_detection_threshold": 0.35,
+                "language_detection_segments": 1,
+                "batch_size": 1,
+            }
+            if mode == "music":
+                # Preserve musical vocals: do not run speech VAD here.
+                # Explicit balanced clips let multilingual decoding inspect
+                # every part of the recording without a tiny final window.
+                transcription_options["clip_timestamps"] = build_transcription_clip_timestamps(
+                    duration,
+                    max_clip_seconds=30.0,
+                )
+            segments_iter, info = batch_pipeline.transcribe(audio, **transcription_options)
             info_duration = max(float(info.duration or duration), 0.1)
             segments: list[dict[str, Any]] = []
-            # Reuse the four language-scan windows already computed above.
-            # Do not run another neural language detector for every lyric chunk:
-            # that multiplied inference cost and could stall the 512 MiB service.
+            # Reuse the distributed language-scan windows for display labels.
+            # Batch decoding also performs its own per-clip language selection,
+            # without an extra encoder pass for every lyric segment.
             for segment in segments_iter:
                 with _jobs_lock:
                     if _jobs.get(job_id, {}).get("cancel_requested"):
