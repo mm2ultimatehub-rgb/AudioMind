@@ -10,6 +10,15 @@ from app.language_detection import (
 
 
 class LanguageDetectionTests(unittest.TestCase):
+    def test_faster_whisper_batch_pipeline_api_is_available(self):
+        from inspect import signature
+        from faster_whisper import BatchedInferencePipeline
+
+        parameters = signature(BatchedInferencePipeline.transcribe).parameters
+        self.assertIn("multilingual", parameters)
+        self.assertIn("clip_timestamps", parameters)
+        self.assertIn("batch_size", parameters)
+
     def test_short_audio_uses_one_sample(self):
         self.assertEqual(build_language_sample_starts(12.0), [0.0])
 
