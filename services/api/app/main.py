@@ -188,7 +188,7 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
                 beam_size=1,
                 best_of=1,
                 condition_on_previous_text=(mode != "music"),
-                multilingual=(mixed_language or not manual_language) and selected_language is None,
+                multilingual=not manual_language,
                 language_detection_threshold=0.35,
                 language_detection_segments=1,
             )
