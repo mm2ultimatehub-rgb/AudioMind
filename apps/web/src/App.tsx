@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Upload, Play, Pause, Download, FileAudio, Languages, Sparkles, Clock3, AlertCircle, CheckCircle2, LoaderCircle, X, Music2, MessageSquareText, ShieldCheck } from 'lucide-react';
 
 type Word = { text: string; start: number; end: number; probability: number };
-type Segment = { id: number; start: number; end: number; text: string; words: Word[] };
-type Result = { filename: string; language: string; language_probability: number; detected_languages?: { code: string; windows: number; average_probability: number; source?: string }[]; language_mode?: 'single' | 'mixed' | 'uncertain' | 'manual'; duration: number; segments: Segment[]; text: string; model: string; task: string; mode: string };
+type Segment = { id: number; start: number; end: number; text: string; words: Word[]; language?: string | null; language_probability?: number; language_source?: 'segment_audio' | 'song_estimate' | 'manual' | null };
+type Result = { filename: string; language: string; language_probability: number; detected_languages?: { code: string; windows: number; average_probability: number; segment_count?: number; segment_windows?: number; segment_probability?: number; source?: string }[]; language_mode?: 'single' | 'mixed' | 'uncertain' | 'manual'; duration: number; segments: Segment[]; text: string; model: string; task: string; mode: string };
 const API = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
 const stamp = (n: number) => { const v = Math.max(0, Number.isFinite(n) ? n : 0), s = Math.floor(v); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}.${Math.floor((v % 1) * 10)}`; };
 const languageName = (code: string) => ({ tr: 'Türkçe', az: 'Azerbaycanca', en: 'İngilizce', ru: 'Rusça', de: 'Almanca', fr: 'Fransızca', es: 'İspanyolca', it: 'İtalyanca', pt: 'Portekizce', ar: 'Arapça', fa: 'Farsça', uk: 'Ukraynaca', zh: 'Çince', ja: 'Japonca', ko: 'Korece', hi: 'Hintçe', nl: 'Felemenkçe', pl: 'Lehçe', sv: 'İsveççe', el: 'Yunanca', id: 'Endonezce', vi: 'Vietnamca', th: 'Tayca', he: 'İbranice', ur: 'Urduca', ro: 'Romence', cs: 'Çekçe', da: 'Danca', no: 'Norveççe', fi: 'Fince', hu: 'Macarca', bg: 'Bulgarca', hr: 'Hırvatça', sr: 'Sırpça', sk: 'Slovakça', sl: 'Slovence', et: 'Estonca', lv: 'Letonca', lt: 'Litvanca', ms: 'Malayca', bn: 'Bengalce', ta: 'Tamilce', te: 'Teluguca', sw: 'Svahili' } as Record<string, string>)[code] || code.toUpperCase();
@@ -144,9 +144,12 @@ export default function App() {
 
   const exportFile = (kind: 'txt' | 'srt') => {
     if (!result) return;
+    const languageTag = (segment: Segment) => segment.language
+      ? `[${segment.language_source === 'song_estimate' ? '~' : ''}${languageName(segment.language)}]`
+      : '';
     const body = kind === 'txt'
-      ? result.segments.map(s => `[${stamp(s.start)}] ${s.text}`).join('\n')
-      : result.segments.map((s, i) => `${i + 1}\n${srtTime(s.start)} --> ${srtTime(s.end)}\n${s.text}`).join('\n\n');
+      ? result.segments.map(s => `[${stamp(s.start)}] ${languageTag(s)} ${s.text}`.trim()).join('\n')
+      : result.segments.map((s, i) => `${i + 1}\n${srtTime(s.start)} --> ${srtTime(s.end)}\n${languageTag(s)} ${s.text}`.trim()).join('\n\n');
     const objectUrl = URL.createObjectURL(new Blob([body], { type: 'text/plain;charset=utf-8' }));
     const anchor = document.createElement('a'); anchor.href = objectUrl;
     anchor.download = `${file?.name.replace(/\.[^.]+$/, '') || 'audiomind'}.${kind}`; anchor.click();
@@ -195,7 +198,7 @@ export default function App() {
       </div></section>}
     {result && <section className="transcript"><div className="sectionhead"><div><span className="kicker">03 / TRANSKRİPSİYON</span><h2>Sesin metin hâli</h2></div><div className="export"><button onClick={() => exportFile('txt')}><Download size={15} /> TXT indir</button><button onClick={() => exportFile('srt')}><Download size={15} /> SRT indir</button></div></div>
       <div className="summary"><span><CheckCircle2 size={16} /> Analiz tamamlandı</span><span><Clock3 size={16} /> {stamp(result.duration)}</span><span><Languages size={16} /> {result.language_mode === "mixed" ? "Birden fazla dil" : result.language_mode === "uncertain" ? "Dil kesinleşmedi" : "Baskın dil: " + languageName(result.language)}{result.language_mode === "mixed" || result.language_mode === "uncertain" ? "" : " · " + (result.language_probability * 100).toFixed(0) + "%"}</span><span><Sparkles size={16}/> {result.model} model</span></div>
-      {result.detected_languages && result.detected_languages.length > 0 && <div className="detected-language-panel"><div><strong>Şarkıda tespit edilen diller</strong><small>{result.language_mode === "mixed" ? "Birden fazla dil örneği bulundu." : result.language_mode === "uncertain" ? "Örnekler kesin bir dile karar vermedi." : result.language_mode === "manual" ? "Dil kullanıcı tarafından seçildi." : "Farklı şarkı bölümleri karşılaştırıldı."}</small></div><div className="detected-language-chips">{result.detected_languages.map(item => <span key={item.code}>{languageName(item.code)}{item.windows > 0 ? <small>{item.windows} örnek</small> : null}</span>)}</div></div>}
+      {result.detected_languages && result.detected_languages.length > 0 && <div className="detected-language-panel"><div><strong>Şarkıda tespit edilen diller</strong><small>{result.language_mode === "mixed" ? "Birden fazla dil örneği bulundu." : result.language_mode === "uncertain" ? "Örnekler kesin bir dile karar vermedi." : result.language_mode === "manual" ? "Dil kullanıcı tarafından seçildi." : "Farklı şarkı bölümleri karşılaştırıldı."}</small></div><div className="detected-language-chips">{result.detected_languages.map(item => <span key={item.code}>{languageName(item.code)}{item.segment_count ? <small>{item.segment_count} satır</small> : item.windows > 0 ? <small>{item.windows} ses örneği</small> : null}</span>)}</div></div>}
       {(result.language_mode === "uncertain" || result.language_probability < 0.65) && result.language_mode !== "manual" && <div className="language-warning"><AlertCircle size={17}/><span>Dil tespiti yeterince emin değil. Bu genellikle enstrümantal giriş, arka plan sesi veya vokal efektlerinden kaynaklanabilir. İstersen Ses dili alanından dili kendin seçip tekrar analiz edebilirsin.</span></div>}
       {result.segments.length === 0 ? <div className="empty"><AudioLines size={23}/><b>Belirgin bir konuşma veya vokal bulunamadı.</b><span>Enstrümantal kayıtlarda çözümlenecek söz bulunmayabilir.</span></div> : <>
         <div className="lyrics-toolbar"><div><span className="lyrics-label">LYRICS EXPERIENCE</span><strong>Şarkını görselleştir</strong></div><div className="lyrics-tabs"><button className={lyricsView === 'motion' ? 'selected' : ''} onClick={() => setLyricsView('motion')}><Sparkles size={14}/> Motion</button><button className={lyricsView === 'transcript' ? 'selected' : ''} onClick={() => setLyricsView('transcript')}>Transkript</button></div></div>
@@ -203,12 +206,12 @@ export default function App() {
           <div className="motion-glow motion-glow-a"/><div className="motion-glow motion-glow-b"/>
           <div className="motion-topline"><span><i/> LIVE LYRIC SYNC</span><span>{stamp(current)} <b>/</b> {stamp(result.duration)}</span></div>
           <div className="motion-center"><div className="motion-previous">{previousSegment?.text || '♪'}</div><div className="motion-current">{activeSegment?.words?.length ? activeSegment.words.map((word, index) => <span key={index} className={current >= word.start && current <= word.end ? 'word-live' : current > word.end ? 'word-past' : ''}>{word.text}{' '}</span>) : <span>{activeSegment?.text || 'Müziği başlat ve sözlerle eşlik et'}</span>}</div><div className="motion-next">{nextSegment?.text || '♪'}</div></div>
-          <div className="motion-bottom"><div className="motion-bars">{Array.from({length:36},(_,i)=><i key={i}/>)}</div><span>{result.language.toUpperCase()} <b>·</b> WORD-SYNCED LYRICS</span></div>
+          <div className="motion-bottom"><div className="motion-bars">{Array.from({length:36},(_,i)=><i key={i}/>)}</div><span>{activeSegment?.language ? languageName(activeSegment.language) : result.language_mode === 'single' ? languageName(result.language) : 'Dil belirsiz'} <b>·</b> {activeSegment?.language_source === 'song_estimate' ? 'GENEL DİL TAHMİNİ' : activeSegment?.language_source === 'manual' ? 'MANUEL DİL' : 'WORD-SYNCED LYRICS'}</span></div>
           <div className="motion-progress"><i style={{width:Math.min(100,current/(result.duration || 1)*100) + '%'}}/></div>
         </div>}
         {lyricsView === 'transcript' && <><div className="wordtoggle"><button onClick={() => setShowWords(v => !v)}>{showWords ? 'Kelime zamanlarını gizle' : 'Kelime zamanlarını göster'}</button></div>
         <div className="segments">{result.segments.map(s => <div className={`segment ${current >= s.start && current <= s.end ? 'active' : ''}`} key={s.id}>
-          <button className="segmentmain" type="button" onClick={() => seek(s.start)}><time>{stamp(s.start)}</time><span>{s.text}</span><small>{stamp(s.end)}</small></button>
+          <button className="segmentmain" type="button" onClick={() => seek(s.start)}><time>{stamp(s.start)}</time><span className="segment-copy"><span>{s.text}</span>{s.language && <small className={`segment-language ${s.language_source === 'song_estimate' ? 'estimated' : ''}`}>{languageName(s.language)}{s.language_source === 'song_estimate' ? ' · genel tahmin' : s.language_source === 'manual' ? ' · elle seçildi' : ''}</small>}</span><small>{stamp(s.end)}</small></button>
           {showWords && s.words?.length > 0 && <div className="words">{s.words.map((w, i) => <button type="button" key={`${s.id}-${i}`} onClick={() => seek(w.start)}><time>{stamp(w.start)}</time><span>{w.text}</span></button>)}</div>}
         </div>)}</div></>}
       </>}
