@@ -13,11 +13,13 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from faster_whisper import BatchedInferencePipeline, WhisperModel
 from faster_whisper.audio import decode_audio
+from faster_whisper.tokenizer import LANGUAGES
 
 from .language_detection import (
     build_language_sample_starts,
     build_transcription_clip_timestamps,
     classify_segment_language,
+    normalize_word_timestamps,
 )
 
 APP_NAME = "AudioMind API"
@@ -75,6 +77,12 @@ def root() -> dict[str, str]:
 @app.get("/health")
 def health() -> dict[str, Any]:
     return {"ok": True, "service": APP_NAME, "version": APP_VERSION, "model": MODEL_NAME, "device": DEVICE, "model_loaded": _model is not None, "max_upload_mb": MAX_UPLOAD_MB}
+
+
+@app.get("/api/languages")
+def supported_languages() -> list[dict[str, str]]:
+    """Return every language exposed by the installed Faster-Whisper tokenizer."""
+    return [{"code": code, "name": name} for code, name in sorted(LANGUAGES.items(), key=lambda item: item[1].casefold())]
 
 
 
@@ -269,10 +277,10 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
                     if _jobs.get(job_id, {}).get("cancel_requested"):
                         _jobs[job_id].update(status="cancelled", stage="cancelled", message="Analiz kullanıcı tarafından iptal edildi.", updated_at=time.time())
                         return
-                words = [
-                    {"text": word.word, "start": round(float(word.start), 3), "end": round(float(word.end), 3), "probability": round(float(word.probability), 4)}
-                    for word in (segment.words or [])
-                ]
+                words = normalize_word_timestamps(
+                    segment.words or [],
+                    duration=duration,
+                )
 
                 segment_language = selected_language if manual_language else None
                 segment_language_probability = 1.0 if manual_language else 0.0
@@ -299,6 +307,7 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
                     "end": round(float(segment.end), 3),
                     "text": segment.text.strip(),
                     "words": words,
+                    "word_timing_status": "word" if words else "segment_only",
                     "language": segment_language,
                     "language_probability": round(segment_language_probability, 4),
                     "language_source": segment_language_source,
@@ -414,6 +423,12 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
             "language_samples": language_windows,
             "duration": round(info_duration, 3),
             "segments": segments,
+            "word_timing_coverage": {
+                "timestamped_segments": sum(1 for item in segments if item.get("words")),
+                "total_segments": len(segments),
+                "timestamped_words": sum(len(item.get("words") or []) for item in segments),
+                "method": "faster_whisper_word_timestamps",
+            },
             "text": " ".join(item["text"] for item in segments).strip(),
             "model": MODEL_NAME,
             "task": task,
