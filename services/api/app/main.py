@@ -195,6 +195,7 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
             info_duration = max(float(info.duration or duration), 0.1)
             segments: list[dict[str, Any]] = []
             segment_language_votes: dict[str, list[float]] = {}
+            segment_language_cache: dict[int, tuple[str | None, float]] = {}
             for segment in segments_iter:
                 with _jobs_lock:
                     if _jobs.get(job_id, {}).get("cancel_requested"):
@@ -205,35 +206,71 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
                     for word in (segment.words or [])
                 ]
 
-                # Whisper segments are the smallest reliable units exposed by this
-                # transcription path. Classify each segment's own audio instead of
-                # assigning one song-wide language to every lyric line.
-                segment_start = max(0, int(float(segment.start) * 16000))
-                segment_end = min(len(audio), int(float(segment.end) * 16000))
-                segment_audio = audio[segment_start:segment_end]
                 segment_language = None
                 segment_language_probability = 0.0
-                if not manual_language and len(segment_audio) >= int(2.5 * 16000):
-                    try:
-                        local_code, local_probability, _ = model.detect_language(
-                            audio=segment_audio,
-                            language_detection_segments=1,
-                            language_detection_threshold=0.35,
-                        )
-                        local_probability = float(local_probability or 0.0)
-                        if local_code and local_probability >= 0.35:
-                            segment_language = str(local_code)
-                            segment_language_probability = local_probability
-                            segment_language_votes.setdefault(segment_language, []).append(local_probability)
-                    except Exception:
-                        # A failed short-segment language probe must not break lyrics.
-                        segment_language = None
+                segment_language_source = None
 
                 if manual_language:
                     segment_language = selected_language
                     segment_language_probability = 1.0
-                elif segment_language is None and selected_language:
-                    segment_language = selected_language
+                    segment_language_source = "manual"
+                else:
+                    # Probe an 8-second audio context around the lyric line. Nearby
+                    # Whisper segments share one cached context to avoid repeatedly
+                    # running language identification on almost identical audio.
+                    midpoint = (float(segment.start) + float(segment.end)) / 2
+                    bucket = int(max(0.0, midpoint) // 6.0)
+                    if bucket not in segment_language_cache:
+                        center = (bucket + 0.5) * 6.0
+                        probe_start = max(0.0, center - 4.0)
+                        probe_end = min(duration, center + 4.0)
+                        probe_audio = audio[int(probe_start * 16000):int(probe_end * 16000)]
+                        local_code = None
+                        local_probability = 0.0
+                        if len(probe_audio) >= int(3.0 * 16000):
+                            try:
+                                local_code, local_probability, local_probs = model.detect_language(
+                                    audio=probe_audio,
+                                    language_detection_segments=1,
+                                    language_detection_threshold=0.35,
+                                )
+                                local_probability = float(local_probability or 0.0)
+                                alternatives = [
+                                    float(score) for code, score in (local_probs or [])
+                                    if str(code) != str(local_code)
+                                ]
+                                second_probability = max(alternatives, default=0.0)
+                                # A high top score alone can still be misleading in
+                                # singing; require a minimum lead over the runner-up.
+                                confident = (
+                                    bool(local_code)
+                                    and local_probability >= 0.42
+                                    and (not alternatives or local_probability - second_probability >= 0.08)
+                                )
+                                if not confident:
+                                    local_code = None
+                            except Exception:
+                                # Language probing is optional; never fail lyric extraction.
+                                local_code = None
+                                local_probability = 0.0
+                        segment_language_cache[bucket] = (
+                            str(local_code) if local_code else None,
+                            local_probability if local_code else 0.0,
+                        )
+                        if local_code:
+                            segment_language_votes.setdefault(str(local_code), []).append(local_probability)
+
+                    segment_language, segment_language_probability = segment_language_cache[bucket]
+                    if segment_language:
+                        segment_language_source = "segment_audio"
+                    elif selected_language and not mixed_language:
+                        # This is a song-level fallback, not a line-level detection.
+                        segment_language = selected_language
+                        segment_language_probability = (
+                            sum(language_votes.get(selected_language, [])) / len(language_votes[selected_language])
+                            if language_votes.get(selected_language) else 0.0
+                        )
+                        segment_language_source = "song_estimate"
 
                 segments.append({
                     "id": len(segments),
@@ -243,22 +280,30 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
                     "words": words,
                     "language": segment_language,
                     "language_probability": round(segment_language_probability, 4),
+                    "language_source": segment_language_source,
                 })
                 progress = min(93, 25 + int(68 * min(float(segment.end) / info_duration, 1)))
                 update_job(
                     job_id,
                     progress=progress,
-                    message=f"Vokal çözülüyor: {min(100, int(float(segment.end) / info_duration * 100))}% · {len(segments)} metin bölümü tamamlandı; bölüm dilleri kontrol ediliyor.",
+                    message=f"Vokal çözülüyor: {min(100, int(float(segment.end) / info_duration * 100))}% · {len(segments)} söz bölümü tamamlandı; bölüm dilleri kontrol ediliyor.",
                 )
 
         update_job(job_id, stage="finalize", progress=96, message="Son sözler birleştiriliyor; zaman damgaları ve dil özeti hazırlanıyor.")
         # Combine the broad song scan with per-segment language probes.
         # Keep short/uncertain segments unlabelled rather than guessing.
         if not manual_language and segment_language_votes:
+            segment_counts: dict[str, int] = {}
+            for segment_item in segments:
+                code = segment_item.get("language")
+                if code and segment_item.get("language_source") == "segment_audio":
+                    segment_counts[code] = segment_counts.get(code, 0) + 1
+
             segment_language_summary = [
                 {
                     "code": code,
-                    "segments": len(scores),
+                    "windows": len(scores),
+                    "segment_count": segment_counts.get(code, 0),
                     "average_probability": round(sum(scores) / len(scores), 4),
                     "source": "segment_audio",
                 }
@@ -269,14 +314,27 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
                 )
             ]
             known_codes = {item["code"] for item in detected_languages}
-            detected_languages.extend(
-                item for item in segment_language_summary if item["code"] not in known_codes
-            )
-            for item in detected_languages:
-                if item["code"] in segment_language_votes:
-                    item["segment_count"] = len(segment_language_votes[item["code"]])
+            for item in segment_language_summary:
+                if item["code"] in known_codes:
+                    existing = next(language_item for language_item in detected_languages if language_item["code"] == item["code"])
+                    existing["segment_count"] = item["segment_count"]
+                    existing["segment_windows"] = item["windows"]
+                    existing["segment_probability"] = item["average_probability"]
+                    existing["source"] = "window_and_segment"
+                else:
+                    detected_languages.append(item)
+
+            # Call a song multilingual only when at least two languages recur in
+            # independent local windows. One isolated uncertain window is not enough.
+            recurring_local_languages = [
+                code for code, scores in segment_language_votes.items()
+                if len(scores) >= 2 and (sum(scores) / len(scores)) >= 0.50
+            ]
+            if len(recurring_local_languages) >= 2:
+                mixed_language = True
+                selected_language = None
         info_language = str(info.language or "unknown")
-        final_language = selected_language or info_language
+        final_language = "mixed" if mixed_language else selected_language or info_language
         confidence = (
             sum(language_votes.get(final_language, [])) / len(language_votes.get(final_language, []))
             if language_votes.get(final_language)
