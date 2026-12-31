@@ -22,6 +22,7 @@ export default function App() {
   const [task, setTask] = useState<'transcribe' | 'translate'>('transcribe');
   const [mode, setMode] = useState<'speech' | 'music'>('speech');
   const [showWords, setShowWords] = useState(true);
+  const [lyricsView, setLyricsView] = useState<'motion' | 'transcript'>('motion');
   const [current, setCurrent] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -30,6 +31,10 @@ export default function App() {
   const video = useRef<HTMLVideoElement>(null);
   const media = () => video.current || audio.current;
   const input = useRef<HTMLInputElement>(null);
+  const activeSegmentIndex = result ? Math.max(0, result.segments.findIndex((segment, index) => current >= segment.start && (current <= segment.end || index === result.segments.length - 1))) : 0;
+  const activeSegment = result?.segments[activeSegmentIndex];
+  const previousSegment = result?.segments[activeSegmentIndex - 1];
+  const nextSegment = result?.segments[activeSegmentIndex + 1];
 
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
 
@@ -155,11 +160,19 @@ export default function App() {
     {result && <section className="transcript"><div className="sectionhead"><div><span className="kicker">03 / TRANSKRİPSİYON</span><h2>Sesin metin hâli</h2></div><div className="export"><button onClick={() => exportFile('txt')}><Download size={15} /> TXT indir</button><button onClick={() => exportFile('srt')}><Download size={15} /> SRT indir</button></div></div>
       <div className="summary"><span><CheckCircle2 size={16} /> Analiz tamamlandı</span><span><Clock3 size={16} /> {stamp(result.duration)}</span><span><Languages size={16} /> {result.language.toUpperCase()} · {(result.language_probability * 100).toFixed(0)}%</span></div>
       {result.segments.length === 0 ? <div className="empty"><AudioLines size={23}/><b>Belirgin bir konuşma veya vokal bulunamadı.</b><span>Enstrümantal kayıtlarda çözümlenecek söz bulunmayabilir.</span></div> : <>
-        <div className="wordtoggle"><button onClick={() => setShowWords(v => !v)}>{showWords ? 'Kelime zamanlarını gizle' : 'Kelime zamanlarını göster'}</button></div>
+        <div className="lyrics-toolbar"><div><span className="lyrics-label">LYRICS EXPERIENCE</span><strong>Şarkını görselleştir</strong></div><div className="lyrics-tabs"><button className={lyricsView === 'motion' ? 'selected' : ''} onClick={() => setLyricsView('motion')}><Sparkles size={14}/> Motion</button><button className={lyricsView === 'transcript' ? 'selected' : ''} onClick={() => setLyricsView('transcript')}>Transkript</button></div></div>
+        {lyricsView === 'motion' && <div className="motion-stage" onClick={() => seek(activeSegment?.start ?? 0)}>
+          <div className="motion-glow motion-glow-a"/><div className="motion-glow motion-glow-b"/>
+          <div className="motion-topline"><span><i/> LIVE LYRIC SYNC</span><span>{stamp(current)} <b>/</b> {stamp(result.duration)}</span></div>
+          <div className="motion-center"><div className="motion-previous">{previousSegment?.text || '♪'}</div><div className="motion-current">{activeSegment?.words?.length ? activeSegment.words.map((word, index) => <span key={index} className={current >= word.start && current <= word.end ? 'word-live' : current > word.end ? 'word-past' : ''}>{word.text}{' '}</span>) : <span>{activeSegment?.text || 'Müziği başlat ve sözlerle eşlik et'}</span>}</div><div className="motion-next">{nextSegment?.text || '♪'}</div></div>
+          <div className="motion-bottom"><div className="motion-bars">{Array.from({length:36},(_,i)=><i key={i}/>)}</div><span>{result.language.toUpperCase()} <b>·</b> WORD-SYNCED LYRICS</span></div>
+          <div className="motion-progress"><i style={{width:Math.min(100,current/(result.duration || 1)*100) + '%'}}/></div>
+        </div>}
+        {lyricsView === 'transcript' && <><div className="wordtoggle"><button onClick={() => setShowWords(v => !v)}>{showWords ? 'Kelime zamanlarını gizle' : 'Kelime zamanlarını göster'}</button></div>
         <div className="segments">{result.segments.map(s => <div className={`segment ${current >= s.start && current <= s.end ? 'active' : ''}`} key={s.id}>
           <button className="segmentmain" type="button" onClick={() => seek(s.start)}><time>{stamp(s.start)}</time><span>{s.text}</span><small>{stamp(s.end)}</small></button>
           {showWords && s.words?.length > 0 && <div className="words">{s.words.map((w, i) => <button type="button" key={`${s.id}-${i}`} onClick={() => seek(w.start)}><time>{stamp(w.start)}</time><span>{w.text}</span></button>)}</div>}
-        </div>)}</div>
+        </div>)}</div></>}
       </>}
       <p className="footnote">Zaman damgaları yapay zekâ tarafından tahmin edilir. Müzik, üst üste binen sesler ve arka plan gürültüsü doğruluğu etkileyebilir. Enstrümantal kayıtlarda şarkı sözü oluşturulmaz.</p>
     </section>}
