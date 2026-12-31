@@ -3,9 +3,10 @@ import { AudioLines, Upload, Play, Pause, Download, FileAudio, Languages, Sparkl
 
 type Word = { text: string; start: number; end: number; probability: number };
 type Segment = { id: number; start: number; end: number; text: string; words: Word[] };
-type Result = { filename: string; language: string; language_probability: number; duration: number; segments: Segment[]; text: string; model: string; task: string; mode: string };
+type Result = { filename: string; language: string; language_probability: number; detected_languages?: { code: string; windows: number; average_probability: number; source?: string }[]; language_mode?: 'single' | 'mixed' | 'uncertain' | 'manual'; duration: number; segments: Segment[]; text: string; model: string; task: string; mode: string };
 const API = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/$/, '');
 const stamp = (n: number) => { const v = Math.max(0, Number.isFinite(n) ? n : 0), s = Math.floor(v); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}.${Math.floor((v % 1) * 10)}`; };
+const languageName = (code: string) => ({ tr: 'Türkçe', az: 'Azerbaycanca', en: 'İngilizce', ru: 'Rusça', de: 'Almanca', fr: 'Fransızca', es: 'İspanyolca', it: 'İtalyanca', pt: 'Portekizce', ar: 'Arapça', fa: 'Farsça', uk: 'Ukraynaca', zh: 'Çince', ja: 'Japonca', ko: 'Korece', hi: 'Hintçe', nl: 'Felemenkçe', pl: 'Lehçe', sv: 'İsveççe', el: 'Yunanca' } as Record<string, string>)[code] || code.toUpperCase();
 const srtTime = (n: number) => { const ms = Math.round(n * 1000), h = Math.floor(ms / 3600000), m = Math.floor(ms % 3600000 / 60000), s = Math.floor(ms % 60000 / 1000), x = ms % 1000; return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(x).padStart(3, '0')}`; };
 
 export default function App() {
@@ -21,7 +22,7 @@ export default function App() {
   const [elapsed, setElapsed] = useState(0);
   const requestRef = useRef<XMLHttpRequest | null>(null);
   const [error, setError] = useState('');
-  const [language, setLanguage] = useState('tr');
+  const [language, setLanguage] = useState('auto');
   const [task, setTask] = useState<'transcribe' | 'translate'>('transcribe');
   const [mode, setMode] = useState<'speech' | 'music'>('speech');
   const [showWords, setShowWords] = useState(true);
@@ -165,7 +166,7 @@ export default function App() {
       </button> : <div className="filecard"><span className="fileicon"><FileAudio /></span><div className="fileinfo"><strong>{file.name}</strong><small>{(file.size / 1024 / 1024).toFixed(2)} MB · Analize hazır</small></div><button className="iconbtn" type="button" onClick={() => { media()?.pause(); setPlaying(false); setUrl(''); setFile(null); setResult(null); setError(''); setCurrent(0); setDuration(0); }} aria-label="Dosyayı kaldır"><X /></button></div>}
       <input ref={input} hidden type="file" accept="audio/*,video/mp4,video/webm" onChange={e => choose(e.target.files?.[0])} />
       <div className="controls">
-        <label><span><Languages size={16}/> Ses dili</span><select value={language} onChange={e => setLanguage(e.target.value)}><option value="tr">Türkçe · önerilen</option><option value="auto">Otomatik algıla</option><option value="az">Azerbaycanca</option><option value="en">İngilizce</option><option value="ru">Rusça</option><option value="de">Almanca</option><option value="fr">Fransızca</option><option value="es">İspanyolca</option></select>{mode === "music" && <small className="control-hint">Türkçe şarkılarda yanlış dil algısını azaltmak için Türkçe seçili kalsın.</small>}</label>
+        <label><span><Languages size={16}/> Ses dili</span><select value={language} onChange={e => setLanguage(e.target.value)}><option value="auto">Otomatik · tüm dilleri tara</option><option value="tr">Türkçe</option><option value="az">Azerbaycanca</option><option value="en">İngilizce</option><option value="ru">Rusça</option><option value="de">Almanca</option><option value="fr">Fransızca</option><option value="es">İspanyolca</option></select><small className="control-hint">{language === "auto" ? "Önce şarkının farklı bölümlerini tarar; tek bir dile zorlamaz." : "Seçtiğin dil zorla uygulanır; emin değilsen Otomatik seç."}</small></label>
         <label><span>{mode === 'music' ? <Music2 size={15}/> : <MessageSquareText size={15}/>} İçerik türü</span><select value={mode} onChange={e => setMode(e.target.value as 'speech' | 'music')}><option value="speech">Konuşma / Röportaj</option><option value="music">Müzik / Vokal</option></select></label>
         <label><span><Languages size={15}/> Çıktı</span><select value={task} onChange={e => setTask(e.target.value as 'transcribe' | 'translate')}><option value="transcribe">Orijinal dil</option><option value="translate">İngilizceye çevir</option></select></label>
         <button className="primary" disabled={!file || busy} onClick={transcribe}>{busy ? <><LoaderCircle className="spin" size={17} /> Analiz ediliyor…</> : <><Sparkles size={17} /> Sesi analiz et</>}</button>
@@ -173,7 +174,7 @@ export default function App() {
       {busy && <div className="analysis-console" role="status" aria-live="polite">
         <div className="analysis-console-head">
           <div className="analysis-state-icon"><LoaderCircle className="spin" size={20}/></div>
-          <div className="analysis-state-copy"><span className="kicker">AUDIOMIND ENGINE / LIVE STATUS</span><strong>{analysisStage === 'upload' ? 'Dosya yükleniyor' : analysisStage === 'queued' ? 'Analiz sıraya alındı' : analysisStage === 'model' ? 'Yapay zekâ hazırlanıyor' : analysisStage === 'decode' ? 'Ses dosyası çözümleniyor' : analysisStage === 'transcribe' ? 'Vokal ve sözler analiz ediliyor' : analysisStage === 'finalize' ? 'Sonuç düzenleniyor' : 'Analiz devam ediyor'}</strong></div>
+          <div className="analysis-state-copy"><span className="kicker">AUDIOMIND ENGINE / LIVE STATUS</span><strong>{analysisStage === 'upload' ? 'Dosya yükleniyor' : analysisStage === 'queued' ? 'Analiz sıraya alındı' : analysisStage === 'model' ? 'Yapay zekâ hazırlanıyor' : analysisStage === 'decode' ? 'Ses dosyası çözümleniyor' : analysisStage === 'language_scan' ? 'Şarkının dili taranıyor' : analysisStage === 'language_decision' ? 'Dil sonuçları karşılaştırıldı' : analysisStage === 'transcribe' ? 'Vokal ve sözler analiz ediliyor' : analysisStage === 'finalize' ? 'Sonuç düzenleniyor' : 'Analiz devam ediyor'}</strong></div>
           <time>{Math.floor(elapsed/60)}:{String(elapsed%60).padStart(2,'0')}</time>
         </div>
         <div className="analysis-progress-track"><i style={{width:Math.max(analysisProgress,uploadProgress < 100 ? uploadProgress * .12 : 12) + '%'}}/></div>
@@ -181,8 +182,9 @@ export default function App() {
         <p className="analysis-live-message">{analysisMessage || 'Sunucudan durum bilgisi bekleniyor…'}</p>
         <div className="analysis-steps">
           <span className={analysisStage === 'upload' ? 'active' : uploadProgress >= 100 ? 'done' : ''}><i/>Yükleme</span>
-          <span className={['model','decode'].includes(analysisStage) ? 'active' : ['transcribe','finalize','completed'].includes(analysisStage) ? 'done' : ''}><i/>Hazırlık</span>
-          <span className={analysisStage === 'transcribe' ? 'active' : ['finalize','completed'].includes(analysisStage) ? 'done' : ''}><i/>Transkripsiyon</span>
+          <span className={['model','decode'].includes(analysisStage) ? 'active' : ['language_scan','language_decision','transcribe','finalize','completed'].includes(analysisStage) ? 'done' : ''}><i/>Hazırlık</span>
+          <span className={analysisStage === 'language_scan' || analysisStage === 'language_decision' ? 'active' : ['transcribe','finalize','completed'].includes(analysisStage) ? 'done' : ''}><i/>Dil taraması</span>
+          <span className={analysisStage === 'transcribe' ? 'active' : ['finalize','completed'].includes(analysisStage) ? 'done' : ''}><i/>Söz analizi</span>
           <span className={['finalize','completed'].includes(analysisStage) ? 'active' : ''}><i/>Sonuç</span>
         </div>
         <button className="analysis-cancel" type="button" onClick={cancelAnalysis}>Analizi iptal et</button>
@@ -195,7 +197,9 @@ export default function App() {
         <div className="timeline"><input aria-label="Audio position" type="range" min="0" max={duration || 1} step="0.05" value={Math.min(current, duration || 1)} onChange={e => { const player = media(); if (player) player.currentTime = Number(e.target.value); }} /><div className="wave">{Array.from({ length: 70 }, (_, i) => <i key={i} style={{ height: `${14 + (i * 29 % 31)}%`, opacity: i / 70 < current / (duration || 1) ? 1 : 0.42 }} />)}</div></div>
       </div></section>}
     {result && <section className="transcript"><div className="sectionhead"><div><span className="kicker">03 / TRANSKRİPSİYON</span><h2>Sesin metin hâli</h2></div><div className="export"><button onClick={() => exportFile('txt')}><Download size={15} /> TXT indir</button><button onClick={() => exportFile('srt')}><Download size={15} /> SRT indir</button></div></div>
-      <div className="summary"><span><CheckCircle2 size={16} /> Analiz tamamlandı</span><span><Clock3 size={16} /> {stamp(result.duration)}</span><span><Languages size={16} /> Algılanan dil: {result.language.toUpperCase()} · {(result.language_probability * 100).toFixed(0)}%</span><span><Sparkles size={16}/> {result.model} model</span></div>{result.language_probability < 0.65 && <div className="language-warning"><AlertCircle size={17}/><span>Dil algılama güveni düşük. Sözler hatalı olabilir. Ses dili alanından doğru dili seçerek yeniden analiz et.</span></div>}
+      <div className="summary"><span><CheckCircle2 size={16} /> Analiz tamamlandı</span><span><Clock3 size={16} /> {stamp(result.duration)}</span><span><Languages size={16} /> Ana dil: {languageName(result.language)} · {(result.language_probability * 100).toFixed(0)}%</span><span><Sparkles size={16}/> {result.model} model</span></div>
+      {result.detected_languages && result.detected_languages.length > 0 && <div className="detected-language-panel"><div><strong>Şarkıda tespit edilen diller</strong><small>{result.language_mode === "mixed" ? "Birden fazla dil örneği bulundu." : result.language_mode === "uncertain" ? "Örnekler kesin bir dile karar vermedi." : result.language_mode === "manual" ? "Dil kullanıcı tarafından seçildi." : "Farklı şarkı bölümleri karşılaştırıldı."}</small></div><div className="detected-language-chips">{result.detected_languages.map(item => <span key={item.code}>{languageName(item.code)}{item.windows > 0 ? <small>{item.windows} örnek</small> : null}</span>)}</div></div>}
+      {result.language_probability < 0.65 && result.language_mode !== "manual" && <div className="language-warning"><AlertCircle size={17}/><span>Dil tespiti yeterince emin değil. Bu genellikle enstrümantal giriş, arka plan sesi veya vokal efektlerinden kaynaklanabilir. İstersen Ses dili alanından dili kendin seçip tekrar analiz edebilirsin.</span></div>}
       {result.segments.length === 0 ? <div className="empty"><AudioLines size={23}/><b>Belirgin bir konuşma veya vokal bulunamadı.</b><span>Enstrümantal kayıtlarda çözümlenecek söz bulunmayabilir.</span></div> : <>
         <div className="lyrics-toolbar"><div><span className="lyrics-label">LYRICS EXPERIENCE</span><strong>Şarkını görselleştir</strong></div><div className="lyrics-tabs"><button className={lyricsView === 'motion' ? 'selected' : ''} onClick={() => setLyricsView('motion')}><Sparkles size={14}/> Motion</button><button className={lyricsView === 'transcript' ? 'selected' : ''} onClick={() => setLyricsView('transcript')}>Transkript</button></div></div>
         {lyricsView === 'motion' && <div className="motion-stage" onClick={() => seek(activeSegment?.start ?? 0)}>
