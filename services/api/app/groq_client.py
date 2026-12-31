@@ -161,7 +161,8 @@ def transcribe_with_groq(
                     wait_for = 6.1 - (time.monotonic() - last_request_at)
                     if wait_for > 0:
                         time.sleep(wait_for)
-                payload = _request_chunk(client, chunk_path, requested_language, "")
+                prompt = ("Transcribe the sung lyrics verbatim in the original language. Preserve multilingual code-switching. Do not translate, paraphrase, or invent words." if mode == "music" else "Transcribe speech verbatim in its original language.")
+                payload = _request_chunk(client, chunk_path, requested_language, prompt)
                 last_request_at = time.monotonic()
                 chunk_count += 1
                 code = normalize_language(payload.get("language"))
