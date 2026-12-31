@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from faster_whisper import WhisperModel
+from faster_whisper.audio import decode_audio
 
 APP_NAME = "AudioMind API"
 APP_VERSION = "0.2.0"
@@ -83,25 +84,116 @@ def update_job(job_id: str, **values: Any) -> None:
 
 def run_transcription_job(job_id: str, temp_path: str, filename: str, language: str, task: str, mode: str) -> None:
     try:
-        update_job(job_id, status="processing", stage="model", progress=5, message="Yapay zekâ modeli hazırlanıyor. İlk çalıştırmada model yüklenmesi biraz sürebilir.")
+        update_job(job_id, status="processing", stage="model", progress=4, message="Whisper modeli hazırlanıyor; ilk açılışta model belleğe yükleniyor.")
         model = get_model()
-        update_job(job_id, stage="decode", progress=12, message="Ses dosyası açılıyor ve ses kanalları çözümleniyor.")
+        update_job(job_id, stage="decode", progress=9, message="Ses dosyası çözümleniyor ve dil taraması için hazırlanıyor.")
+        audio = decode_audio(temp_path, sampling_rate=16000)
+        duration = max(len(audio) / 16000, 0.1)
+
+        manual_language = language.strip().lower() not in {"", "auto"}
+        language_votes: dict[str, list[float]] = {}
+        language_windows: list[dict[str, Any]] = []
+        mixed_language = False
+        selected_language: str | None = language.strip().lower() if manual_language else None
+
         with _model_lock:
+            if not manual_language:
+                update_job(job_id, stage="language_scan", progress=12, message="Şarkının farklı noktalarından ses örnekleri alınıyor; olası diller karşılaştırılıyor.", audio_duration=round(duration, 3))
+                sample_seconds = min(12.0, duration)
+                sample_length = max(1, int(sample_seconds * 16000))
+                if duration <= sample_seconds:
+                    sample_starts = [0]
+                else:
+                    max_start = max(0, len(audio) - sample_length)
+                    sample_starts = sorted(set(int(max_start * ratio) for ratio in (0.03, 0.32, 0.64, 0.94)))
+                for index, sample_start in enumerate(sample_starts):
+                    with _jobs_lock:
+                        if _jobs.get(job_id, {}).get("cancel_requested"):
+                            _jobs[job_id].update(status="cancelled", stage="cancelled", message="Analiz kullanıcı tarafından iptal edildi.", updated_at=time.time())
+                            return
+                    sample = audio[sample_start:sample_start + sample_length]
+                    if len(sample) < 16000:
+                        continue
+                    detected, probability, all_probs = model.detect_language(
+                        audio=sample,
+                        language_detection_segments=1,
+                        language_detection_threshold=0.35,
+                    )
+                    detected = str(detected or "unknown")
+                    probability = float(probability or 0.0)
+                    language_votes.setdefault(detected, []).append(probability)
+                    language_windows.append({
+                        "start": round(sample_start / 16000, 2),
+                        "end": round((sample_start + len(sample)) / 16000, 2),
+                        "language": detected,
+                        "probability": round(probability, 4),
+                        "alternatives": [
+                            {"code": str(code), "probability": round(float(score), 4)}
+                            for code, score in (all_probs or [])[:3]
+                        ],
+                    })
+                    update_job(
+                        job_id,
+                        stage="language_scan",
+                        progress=12 + int(8 * (index + 1) / max(len(sample_starts), 1)),
+                        message=f"Şarkı dili taranıyor: {index + 1}/{len(sample_starts)} ses örneği kontrol edildi. Son örnekte {detected.upper()} olasılığı %{int(probability * 100)}.",
+                        language_samples=language_windows,
+                    )
+
+                ordered_votes = sorted(language_votes.items(), key=lambda item: (len(item[1]), sum(item[1]) / len(item[1])), reverse=True)
+                total_votes = max(1, len(language_windows))
+                dominant = ordered_votes[0] if ordered_votes else None
+                secondary = ordered_votes[1] if len(ordered_votes) > 1 else None
+                if dominant and len(dominant[1]) / total_votes >= 0.60:
+                    selected_language = dominant[0]
+                elif dominant and secondary and len(dominant[1]) >= 2 and len(secondary[1]) >= 2:
+                    mixed_language = True
+                    selected_language = None
+                else:
+                    selected_language = None
+
+                detected_languages = [
+                    {
+                        "code": code,
+                        "windows": len(scores),
+                        "average_probability": round(sum(scores) / len(scores), 4),
+                    }
+                    for code, scores in ordered_votes
+                ]
+                if mixed_language:
+                    decision_message = "Birden fazla dil işareti bulundu. Şarkı çok dilli olarak çözümlenecek; dil pencerelere göre değişebilir."
+                elif selected_language:
+                    decision_message = f"Ana dil {selected_language.upper()} olarak belirlendi. Şarkının farklı bölümlerinden gelen örnekler karşılaştırıldı."
+                else:
+                    decision_message = "Dil örnekleri kesin bir karara yetmedi. Tek dil zorlamak yerine çok dilli otomatik çözümleme kullanılacak."
+                update_job(
+                    job_id,
+                    stage="language_decision",
+                    progress=22,
+                    message=decision_message,
+                    detected_languages=detected_languages,
+                    language_mode="mixed" if mixed_language else "single" if selected_language else "uncertain",
+                )
+            else:
+                detected_languages = [{"code": selected_language, "windows": 0, "average_probability": 1.0, "source": "manual"}]
+                update_job(job_id, stage="language_decision", progress=22, message=f"Kullanıcının seçtiği {selected_language.upper()} dili kullanılacak.", detected_languages=detected_languages, language_mode="manual")
+
+            update_job(job_id, stage="transcribe", progress=25, message="Vokal çözümlemesi başlıyor; kelime ve zaman damgaları çıkarılıyor.")
             segments_iter, info = model.transcribe(
-                temp_path,
-                language=None if language.strip().lower() == "auto" else language.strip().lower(),
+                audio,
+                language=selected_language,
                 task=task,
                 word_timestamps=True,
                 vad_filter=(mode == "speech"),
                 beam_size=1,
                 best_of=1,
                 condition_on_previous_text=(mode != "music"),
+                multilingual=(mixed_language or not manual_language) and selected_language is None,
+                language_detection_threshold=0.35,
+                language_detection_segments=1,
             )
-            duration = max(float(info.duration or 0), 0.1)
-            detected_language = str(info.language or "unknown")
-            detected_probability = float(info.language_probability or 0)
+            info_duration = max(float(info.duration or duration), 0.1)
             segments: list[dict[str, Any]] = []
-            update_job(job_id, stage="transcribe", progress=15, message="Vokal ve konuşma analiz ediliyor; kelimelerin zamanları çıkarılıyor.", detected_language=detected_language, language_probability=round(detected_probability, 4), audio_duration=round(duration, 3))
             for segment in segments_iter:
                 with _jobs_lock:
                     if _jobs.get(job_id, {}).get("cancel_requested"):
@@ -112,21 +204,36 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
                     for word in (segment.words or [])
                 ]
                 segments.append({"id": len(segments), "start": round(float(segment.start), 3), "end": round(float(segment.end), 3), "text": segment.text.strip(), "words": words})
-                progress = min(92, 15 + int(77 * min(float(segment.end) / duration, 1)))
-                update_job(job_id, progress=progress, message=f"Ses çözümleniyor: {min(100, int(float(segment.end) / duration * 100))}% · {len(segments)} bölüm işlendi.")
-        update_job(job_id, stage="finalize", progress=96, message="Sözler düzenleniyor ve zaman damgaları hazırlanıyor.")
+                progress = min(93, 25 + int(68 * min(float(segment.end) / info_duration, 1)))
+                update_job(
+                    job_id,
+                    progress=progress,
+                    message=f"Vokal çözülüyor: {min(100, int(float(segment.end) / info_duration * 100))}% · {len(segments)} metin bölümü tamamlandı.",
+                )
+
+        update_job(job_id, stage="finalize", progress=96, message="Son sözler birleştiriliyor; zaman damgaları ve dil özeti hazırlanıyor.")
+        info_language = str(info.language or "unknown")
+        final_language = selected_language or info_language
+        confidence = (
+            sum(language_votes.get(final_language, [])) / len(language_votes.get(final_language, []))
+            if language_votes.get(final_language)
+            else float(info.language_probability or 0)
+        )
         result = {
             "filename": Path(filename).name,
-            "language": detected_language,
-            "language_probability": round(detected_probability, 4),
-            "duration": round(duration, 3),
+            "language": final_language,
+            "language_probability": round(float(confidence), 4),
+            "detected_languages": detected_languages,
+            "language_mode": "mixed" if mixed_language else "manual" if manual_language else "single" if selected_language else "uncertain",
+            "language_samples": language_windows,
+            "duration": round(info_duration, 3),
             "segments": segments,
             "text": " ".join(item["text"] for item in segments).strip(),
             "model": MODEL_NAME,
             "task": task,
             "mode": mode,
         }
-        update_job(job_id, status="completed", stage="completed", progress=100, message="Analiz tamamlandı. Sözler ve zaman damgaları hazır.", result=result)
+        update_job(job_id, status="completed", stage="completed", progress=100, message="Analiz tamamlandı. Dil özeti ve söz zamanları hazır.", result=result)
     except Exception as exc:
         update_job(job_id, status="failed", stage="failed", progress=0, message="Analiz sırasında sunucu hatası oluştu.", error=f"Transcription failed ({type(exc).__name__}). Check the API logs.")
     finally:
@@ -135,7 +242,7 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
 
 
 @app.post("/api/transcribe/start")
-def start_transcription(file: UploadFile = File(...), language: str = Form("tr"), task: str = Form("transcribe"), mode: str = Form("speech")) -> dict[str, str]:
+def start_transcription(file: UploadFile = File(...), language: str = Form("auto"), task: str = Form("transcribe"), mode: str = Form("speech")) -> dict[str, str]:
     suffix = Path(file.filename or "audio.bin").suffix.lower()
     if suffix not in ALLOWED_EXTENSIONS:
         raise HTTPException(status_code=415, detail="Unsupported file type.")
