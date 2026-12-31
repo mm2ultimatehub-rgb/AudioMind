@@ -112,7 +112,7 @@ def run_transcription_job(job_id: str, temp_path: str, filename: str, language: 
                 sample_starts_seconds = build_language_sample_starts(
                     duration,
                     sample_seconds=sample_seconds,
-                    target_spacing_seconds=30.0,
+                    target_spacing_seconds=20.0,
                     max_windows=24,
                 )
                 sample_starts = [int(round(start * 16000)) for start in sample_starts_seconds]
