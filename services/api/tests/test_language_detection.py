@@ -6,6 +6,7 @@ from app.language_detection import (
     classify_segment_language,
     detect_script_language,
     language_at_time,
+    normalize_word_timestamps,
 )
 
 
@@ -18,6 +19,24 @@ class LanguageDetectionTests(unittest.TestCase):
         self.assertIn("multilingual", parameters)
         self.assertIn("clip_timestamps", parameters)
         self.assertIn("batch_size", parameters)
+
+    def test_word_timestamps_are_clamped_and_kept_in_order(self):
+        from types import SimpleNamespace
+
+        words = [
+            SimpleNamespace(word=" first", start=-0.4, end=0.5, probability=1.2),
+            SimpleNamespace(word=" second", start=0.4, end=1.1, probability=0.8),
+            SimpleNamespace(word=" invalid", start=3.0, end=3.0, probability=0.7),
+        ]
+        normalized = normalize_word_timestamps(words, duration=2.0)
+        self.assertEqual([item["text"] for item in normalized], ["first", "second"])
+        self.assertEqual(normalized[0]["start"], 0.0)
+        self.assertEqual(normalized[0]["probability"], 1.0)
+        self.assertGreaterEqual(normalized[1]["start"], normalized[0]["start"])
+        self.assertLessEqual(normalized[-1]["end"], 2.0)
+
+    def test_missing_word_timestamps_are_not_synthesized(self):
+        self.assertEqual(normalize_word_timestamps([], duration=42.0), [])
 
     def test_short_audio_uses_one_sample(self):
         self.assertEqual(build_language_sample_starts(12.0), [0.0])
