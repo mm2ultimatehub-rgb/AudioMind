@@ -13,6 +13,10 @@ export default function App() {
   const [url, setUrl] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
+  const [analysisStage, setAnalysisStage] = useState('');
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [elapsed, setElapsed] = useState(0);
+  const requestRef = useRef<XMLHttpRequest | null>(null);
   const [error, setError] = useState('');
   const [language, setLanguage] = useState('auto');
   const [task, setTask] = useState<'transcribe' | 'translate'>('transcribe');
@@ -28,6 +32,12 @@ export default function App() {
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setInterval(() => setElapsed(value => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [busy]);
 
   useEffect(() => {
     const configured = Boolean(import.meta.env.VITE_API_URL) || ['localhost', '127.0.0.1'].includes(window.location.hostname);
@@ -51,19 +61,42 @@ export default function App() {
   const transcribe = async () => {
     if (!file || busy) return;
     if (apiState === 'missing') { setError('Yayın ortamında API adresi tanımlanmamış. VITE_API_URL değişkenine çalışan AudioMind API adresini ekle.'); return; }
-    setBusy(true); setError(''); setResult(null);
+    setBusy(true); setError(''); setResult(null); setElapsed(0); setUploadProgress(0); setAnalysisStage('Bağlantı kuruluyor…');
     try {
       const form = new FormData();
       form.append('file', file); form.append('language', language); form.append('task', task); form.append('mode', mode);
-      const response = await fetch(`${API}/api/transcribe`, { method: 'POST', body: form });
-      const raw = await response.text();
-      let data: any;
-      try { data = raw ? JSON.parse(raw) : {}; } catch { data = {}; }
-      if (!response.ok) throw new Error(data.detail || `The API returned HTTP ${response.status}.`);
-      if (!Array.isArray(data.segments)) throw new Error('The API response did not contain a valid transcript.');
-      setResult(data as Result);
-    } catch (err) { setError(err instanceof Error ? err.message : 'Could not analyze this recording.'); }
-    finally { setBusy(false); }
+      const data = await new Promise<Result>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        requestRef.current = xhr;
+        xhr.open('POST', `${API}/api/transcribe`);
+        xhr.timeout = 8 * 60 * 1000;
+        xhr.upload.onprogress = event => {
+          if (event.lengthComputable) {
+            const percent = Math.round(event.loaded / event.total * 100);
+            setUploadProgress(percent);
+            setAnalysisStage(percent >= 100 ? 'Dosya sunucuya ulaştı. Yapay zekâ modeli hazırlanıyor…' : `Dosya yükleniyor: %${percent}`);
+          }
+        };
+        xhr.onload = () => {
+          requestRef.current = null;
+          let body: any = {};
+          try { body = xhr.responseText ? JSON.parse(xhr.responseText) : {}; } catch { /* handled below */ }
+          if (xhr.status < 200 || xhr.status >= 300) return reject(new Error(body.detail || `Sunucu HTTP ${xhr.status} hatası döndürdü.`));
+          if (!Array.isArray(body.segments)) return reject(new Error('Sunucu yanıtı geldi ancak transkripsiyon verisi eksik.'));
+          resolve(body as Result);
+        };
+        xhr.onerror = () => reject(new Error('Sunucuya bağlanılamadı. İnternet, CORS veya API adresi sorunlu olabilir.'));
+        xhr.ontimeout = () => reject(new Error('Analiz 8 dakika içinde tamamlanmadı. Sunucu veya model yanıt vermiyor; yeniden deneyebilirsin.'));
+        xhr.onabort = () => reject(new Error('Analiz iptal edildi.'));
+        xhr.onreadystatechange = () => {
+          if (xhr.readyState === XMLHttpRequest.HEADERS_RECEIVED) setAnalysisStage('Dosya yüklendi. Sunucu sesi çözümlüyor…');
+        };
+        xhr.send(form);
+      });
+      setAnalysisStage('Sonuç hazırlanıyor…');
+      setResult(data);
+    } catch (err) { setError(err instanceof Error ? err.message : 'Analiz sırasında bilinmeyen bir hata oluştu.'); }
+    finally { requestRef.current = null; setBusy(false); setAnalysisStage(''); }
   };
 
   const seek = (time: number) => {
@@ -99,6 +132,19 @@ export default function App() {
         <label><span><Languages size={15}/> Çıktı</span><select value={task} onChange={e => setTask(e.target.value as 'transcribe' | 'translate')}><option value="transcribe">Orijinal dil</option><option value="translate">İngilizceye çevir</option></select></label>
         <button className="primary" disabled={!file || busy} onClick={transcribe}>{busy ? <><LoaderCircle className="spin" size={17} /> Analiz ediliyor…</> : <><Sparkles size={17} /> Sesi analiz et</>}</button>
       </div>
+      {busy && <div role="status" aria-live="polite" style={{marginTop:18,padding:'16px 18px',border:'1px solid #365354',borderRadius:16,background:'#0a191a'}}>
+        <div style={{display:'flex',justifyContent:'space-between',gap:12,alignItems:'center',fontWeight:600}}>
+          <span style={{display:'flex',alignItems:'center',gap:9}}><LoaderCircle className="spin" size={18}/>{analysisStage || 'Analiz sürüyor…'}</span>
+          <span style={{fontVariantNumeric:'tabular-nums',whiteSpace:'nowrap'}}>{Math.floor(elapsed/60)}:{String(elapsed%60).padStart(2,'0')}</span>
+        </div>
+        <div style={{height:6,background:'#1b3031',borderRadius:8,overflow:'hidden',marginTop:13}}>
+          <div style={{height:'100%',width:`${uploadProgress}%`,background:'#91e5dc',transition:'width .2s'}}/>
+        </div>
+        <p style={{margin:'10px 0 0',fontSize:13,color:'#9bb2b0',lineHeight:1.5}}>
+          {uploadProgress < 100 ? 'Dosya aktarılıyor. Yükleme bitince sunucu yapay zekâ ile sesi işleyecek.' : elapsed < 30 ? 'İlk bağlantı kuruluyor; ücretsiz sunucu uyanıyor olabilir.' : elapsed < 90 ? 'Ses çözümleniyor. Model ilk kez yükleniyorsa biraz sürebilir.' : elapsed < 240 ? 'İşlem devam ediyor. Bu aşamada dosya yeniden gönderilmiyor.' : 'Bu süre uzadı. Sunucuda takılma olabilir; 8 dakikada yanıt gelmezse hata göstereceğiz.'}
+        </p>
+        <button type="button" onClick={() => requestRef.current?.abort()} style={{marginTop:12,border:'1px solid #456263',borderRadius:10,padding:'8px 13px',background:'transparent',color:'#d9eeee'}}>Analizi iptal et</button>
+      </div>}
       {error && <div className="error"><AlertCircle size={18} /><span>{error}<small>{apiState === 'missing' ? 'Yayına almadan önce VITE_API_URL ortam değişkenini tanımla.' : apiState === 'offline' ? 'API sunucusunun çalıştığını ve VITE_API_URL adresinin doğru olduğunu kontrol et.' : 'Dosya biçimini ve analiz ayarlarını kontrol et.'}</small></span></div>}
     </section>
     {url && <section className="player"><div className="sectionhead"><div><span className="kicker">02 / DİNLEME</span><h2>Kaydınla birlikte dinle</h2></div><span className="muted">{stamp(current)} / {stamp(duration)}</span></div>
