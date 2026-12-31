@@ -65,11 +65,23 @@ class LanguageDetectionTests(unittest.TestCase):
     def test_korean_hangul_is_detected_without_audio_inference(self):
         self.assertEqual(detect_script_language("사랑해 오늘도 너를"), ("ko", 0.98))
 
-    def test_russian_lyrics_are_detected_from_script_and_words(self):
-        self.assertEqual(detect_script_language("Я люблю тебя"), ("ru", 0.91))
+    def test_cyrillic_script_is_not_guessed_without_acoustic_evidence(self):
+        self.assertIsNone(detect_script_language("Я люблю тебя"))
+
+    def test_cyrillic_script_uses_acoustic_language_to_disambiguate(self):
+        self.assertEqual(detect_script_language("Я люблю тебя", audio_language="ru"), ("ru", 0.88))
 
     def test_ukrainian_specific_letters_take_priority(self):
         self.assertEqual(detect_script_language("Я їду додому"), ("uk", 0.96))
+
+    def test_unique_armenian_script_is_detected(self):
+        self.assertEqual(detect_script_language("Ես սիրում եմ քեզ"), ("hy", 0.96))
+
+    def test_unique_georgian_script_is_detected(self):
+        self.assertEqual(detect_script_language("მე შენ მიყვარხარ"), ("ka", 0.96))
+
+    def test_arabic_script_is_not_assigned_to_a_specific_language_without_audio(self):
+        self.assertIsNone(detect_script_language("أحبك كثيراً"))
 
     def test_ambiguous_short_latin_line_is_not_guessed(self):
         self.assertIsNone(detect_script_language("oh oh yeah"))
