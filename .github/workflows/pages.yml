@@ -33,6 +33,8 @@ jobs:
         run: npm install
       - name: Build website
         working-directory: apps/web
+        env:
+          VITE_API_URL: https://audiomind-api-70a1.onrender.com
         run: npm run build
       - name: Verify deployable website
         run: |
