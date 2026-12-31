@@ -74,3 +74,12 @@
 .detected-language-panel{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 16px;margin:12px 0 16px;border:1px solid rgba(111,177,166,.22);border-radius:13px;background:linear-gradient(110deg,rgba(26,62,57,.38),rgba(13,28,29,.72))}
 .detected-language-panel>div:first-child{display:flex;flex-direction:column;gap:5px}.detected-language-panel strong{font:650 12px var(--display);color:#d8eee8}.detected-language-panel small{font:10px 'DM Sans',sans-serif;color:#7f9c96;line-height:1.5}.detected-language-chips{display:flex;gap:7px;justify-content:flex-end;flex-wrap:wrap}.detected-language-chips>span{display:flex;align-items:center;gap:6px;padding:7px 9px;border:1px solid #365b55;border-radius:9px;background:#142d2a;color:#a9e9db;font:10px var(--mono);white-space:nowrap}.detected-language-chips>span small{color:#80aaa0;font:9px var(--mono)}
 @media(max-width:640px){.analysis-steps{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}.analysis-steps span{flex-direction:column;align-items:flex-start;gap:5px;font-size:7px}.detected-language-panel{align-items:flex-start;flex-direction:column;gap:11px}.detected-language-chips{justify-content:flex-start}.detected-language-chips>span{font-size:9px}}
+
+
+/* Per-line language recognition */
+.segment-copy{display:flex;flex-direction:column;align-items:flex-start;gap:5px;min-width:0}
+.segment-copy>span{min-width:0;white-space:normal}
+.segment-language{display:inline-flex;align-items:center;width:max-content;max-width:100%;padding:3px 7px;border:1px solid rgba(106,190,176,.25);border-radius:6px;background:rgba(28,77,69,.24);color:#a1e5d5!important;font:9px var(--mono)!important;line-height:1.3!important}
+.segment-language.estimated{border-style:dashed;border-color:rgba(204,174,119,.28);background:rgba(92,69,35,.14);color:#d8bf91!important}
+.detected-language-panel .detected-language-chips>span{flex-direction:column;align-items:flex-start;gap:3px}
+@media(max-width:640px){.segment-copy{gap:4px}.segment-language{font-size:8px!important;padding:3px 6px}}
