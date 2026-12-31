@@ -64,6 +64,14 @@ cd apps/mobile
 npx eas-cli@latest build --platform android --profile preview
 ```
 
+## Hosted preview
+
+- Web app: https://audiomind-web.onrender.com
+- API health: https://audiomind-api-70a1.onrender.com/health
+- API docs: https://audiomind-api-70a1.onrender.com/docs
+
+The hosted API uses the Render Free plan and the Whisper `base` model to stay within its memory allowance. Free web services can spin down after 15 minutes without traffic and may take about a minute to wake; the first transcription can also take longer while the model initializes.
+
 ## Accuracy and privacy
 Whisper transcribes audible speech and singing; it is not a guaranteed lyric detector and does not identify songs by title or artist. Instrumental audio has no lyrics to recover. Word timestamps are estimates and may drift with music, backing vocals, overlapping speakers, noise, or low-quality recordings.
 
