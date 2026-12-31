@@ -21,7 +21,7 @@ ASR_MODEL_NAME = os.getenv("QWEN_ASR_MODEL", "Qwen/Qwen3-ASR-1.7B")
 ALIGNER_MODEL_NAME = os.getenv("QWEN_ALIGNER_MODEL", "Qwen/Qwen3-ForcedAligner-0.6B")
 MAX_UPLOAD_MB = max(1, int(os.getenv("MAX_UPLOAD_MB", "200")))
 MAX_AUDIO_SECONDS = max(60, int(os.getenv("MAX_AUDIO_SECONDS", "1800")))
-CHUNK_SECONDS = max(20, int(os.getenv("QWEN_CHUNK_SECONDS", "45")))
+CHUNK_SECONDS = max(20, int(os.getenv("QWEN_CHUNK_SECONDS", "24")))
 SAMPLE_RATE = 16000
 
 LANGUAGE_NAMES = {
