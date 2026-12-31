@@ -35,7 +35,7 @@ jobs:
         working-directory: apps/web
         env:
           VITE_API_URL: https://audiomind-api-70a1.onrender.com
-        run: npm run build
+        run: npm run build -- --mode github-pages
       - name: Verify deployable website
         run: |
           test -s apps/web/dist/index.html
